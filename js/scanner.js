@@ -494,7 +494,7 @@
       if (polygonArea < canvas.width*canvas.height*.045)
         throw new Error('The paper appears too far away or partly outside the photo. Move closer while keeping the entire page visible.');
       const src = markers.map(m => [m.x, m.y]);
-      const L = window.GradeDockSheet.layout(Number(exam.question_count), Number(exam.choice_count));
+      const L = window.GradeDockSheet.layout(Number(exam.question_count), Number(exam.choice_count), exam.tf_items);
       const dst = L.markers.map(m => [m.x, m.y]);
       const H = this.solveHomography(dst, src);
 
