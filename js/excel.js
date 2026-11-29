@@ -68,7 +68,7 @@
     const c = normalizeChoiceCount(exam.choice_count || 4);
     const templateMode = !answers.length;
     const choices = Array.from({ length: c }, (_, i) => String.fromCharCode(65 + i));
-    const allChoices = ['A', 'B', 'C', 'D', 'E'];
+    const allChoices = ['A', 'B', 'C', 'D', 'E', 'T', 'F'];
     const wb = new ExcelJS.Workbook();
     wb.creator = 'GradeDock';
     wb.created = new Date();
@@ -88,7 +88,7 @@
 
     ws.mergeCells('A2:D2');
     ws.getCell('A2').value = templateMode
-      ? `Choose Number of Items in D4 (${MIN_ITEMS}–${MAX_ITEMS}) and Choices in D5. The active answer rows automatically follow that selection. Fill only the yellow Correct Answer cells, save, then import into GradeDock.`
+      ? `Choose Number of Items in D4 (${MIN_ITEMS}–${MAX_ITEMS}) and Choices in D5; enter True/False item ranges in D6 (e.g. 1-10). The active answer rows automatically follow that selection. Fill only the yellow Correct Answer cells, save, then import into GradeDock.`
       : 'This workbook contains the saved correct answers for this exam. GradeDock reads the item count from D4 when this file is imported.';
     ws.getCell('A2').font = { italic: true, color: { argb: MUTED } };
     ws.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF1FF' } };
@@ -104,18 +104,21 @@
     ws.getCell('C5').value = 'Choices';
     ws.getCell('D5').value = `A–${choices[choices.length - 1]}`;
 
-    ['A4', 'C4', 'A5', 'C5'].forEach(addr => {
+    ws.getCell('C6').value = 'True/False items';
+    ws.getCell('D6').value = window.GradeDockSheet.formatTfItems(exam.tf_items);
+    ws.getCell('D6').numFmt = '@';
+    ['A4', 'C4', 'A5', 'C5', 'C6'].forEach(addr => {
       const cell = ws.getCell(addr);
       cell.font = { bold: true, color: { argb: 'FF1E3A8A' } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE_LIGHT } };
     });
-    ['D4', 'D5'].forEach(addr => {
+    ['D4', 'D5', 'D6'].forEach(addr => {
       const cell = ws.getCell(addr);
       cell.font = { bold: true, color: { argb: TEXT } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YELLOW } };
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
     });
-    for (let r = 4; r <= 5; r++) for (let col = 1; col <= 4; col++) ws.getCell(r, col).border = thinBorder();
+    for (let r = 4; r <= 6; r++) for (let col = 1; col <= 4; col++) ws.getCell(r, col).border = thinBorder();
 
     ws.getCell('D4').dataValidation = {
       type: 'list',
@@ -147,7 +150,7 @@
       const row = 8 + i;
       ws.getCell(row, 1).value = { formula: `IF(ROW()-7<=$D$4,ROW()-7,\"\")` };
       ws.getCell(row, 2).value = i < answers.length ? answers[i] : '';
-      ws.getCell(row, 3).value = { formula: `IF($A${row}=\"\",\"\",IF($D$5=\"A–E\",\"A, B, C, D, E\",\"A, B, C, D\"))` };
+      ws.getCell(row, 3).value = { formula: `IF($A${row}="","",IF($D$6<>"","See T/F ranges in D6",IF($D$5="A–E","A, B, C, D, E","A, B, C, D")))` };
       ws.getCell(row, 4).value = { formula: `IF($A${row}=\"\",\"\",\"Enter one letter only\")` };
 
       for (let col = 1; col <= 4; col++) {
@@ -158,7 +161,7 @@
       }
       ws.getCell(row, 2).dataValidation = {
         type: 'list', allowBlank: true, formulae: [`"${allChoices.join(',')}"`],
-        showErrorMessage: true, errorTitle: 'Invalid answer', error: 'Enter A, B, C, D, or E. GradeDock will also check the selected A–D/A–E mode.'
+        showErrorMessage: true, errorTitle: 'Invalid answer', error: 'Enter A–E or T/F. GradeDock validates the allowed answers for each item during import.'
       };
     }
 
@@ -246,11 +249,12 @@
     const rawAnswers = [];
     for (let i = 0; i < questionCount; i++) rawAnswers.push(cellText(ws.getCell(8 + i, 2)).trim().toUpperCase());
     const choiceCount = parseChoiceCount(cellText(ws.getCell('D5')), rawAnswers);
-    const allowed = new Set(Array.from({ length: choiceCount }, (_, i) => String.fromCharCode(65 + i)));
+    const tfItems = window.GradeDockSheet.parseTfItems(cellText(ws.getCell('D6')), questionCount);
 
     rawAnswers.forEach((value, i) => {
+      const allowed = new Set(window.GradeDockSheet.choicesFor({choice_count:choiceCount,tf_items:tfItems}, i+1));
       if (!allowed.has(value)) {
-        throw new Error(`Item ${i + 1} is blank or invalid. This workbook is set to A–${String.fromCharCode(64 + choiceCount)}; use only ${[...allowed].join(', ')}.`);
+        throw new Error(`Item ${i + 1} is blank or invalid. Use only ${[...allowed].join(', ')}.`);
       }
     });
 
@@ -258,6 +262,7 @@
       answers: rawAnswers,
       questionCount,
       choiceCount,
+      tfItems,
       title: cellText(ws.getCell('B4')).trim()
     };
   }
