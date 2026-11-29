@@ -236,6 +236,41 @@
     bindExamRowActions();
   }
 
+  // Use the roster in the same class: saved scans may contain only a typed name.
+  function orderedResults(classId, examId) {
+    const normalize = value => String(value || '').normalize('NFC').trim()
+      .replace(/\s+/g, ' ').replace(/\s*,\s*/g, ',').toLocaleLowerCase('fil');
+    const labels = ['Boys', 'Girls', 'Unspecified'];
+    const roster = new Map();
+    for (const student of state.students) {
+      const key = JSON.stringify([student.class_id, normalize(student.full_name)]);
+      const gender = normalize(student.gender);
+      const group = ['male','m','boy','boys'].includes(gender) ? 0 :
+        ['female','f','girl','girls'].includes(gender) ? 1 : 2;
+      roster.set(key, roster.has(key) && roster.get(key) !== group ? 2 : group);
+    }
+    const collator = new Intl.Collator('fil', {sensitivity:'base', numeric:true});
+    const sections = new Map();
+    const byId = new Map(state.classes.map(c => [c.id,c]));
+    for (const result of state.results) {
+      if ((classId && result.class_id !== classId) || (examId && result.exam_id !== examId)) continue;
+      const cls = byId.get(result.class_id);
+      const title = cls ? classLabel(cls) : resultClassLabel(result);
+      const id = result.class_id || JSON.stringify([result.grade_level,title]);
+      if (!sections.has(id)) sections.set(id, {cls,title,count:0,groups:labels.map(label=>({label,rows:[]}))});
+      const section = sections.get(id);
+      const group = roster.get(JSON.stringify([result.class_id, normalize(result.student_name)])) ?? 2;
+      section.groups[group].rows.push(result);
+      section.count++;
+    }
+    for (const section of sections.values()) {
+      section.groups = section.groups.filter(g=>g.rows.length);
+      for (const group of section.groups) group.rows.sort((a,b)=>
+        collator.compare(normalize(a.student_name), normalize(b.student_name)));
+    }
+    return [...sections.values()].sort((a,b)=>collator.compare(a.title,b.title));
+  }
+
   function renderResults() {
     const classFilter = $('#resultClassFilter');
     const examFilter = $('#resultExamFilter');
@@ -256,29 +291,14 @@
       if (state.exams.some(e => e.id === current)) examFilter.value = current;
     }
 
-    const filtered = state.results.filter(r =>
-      (!classFilter?.value || r.class_id === classFilter.value) &&
-      (!examFilter?.value || r.exam_id === examFilter.value)
-    );
-
-    const groups = new Map();
-    filtered.forEach(r => {
-      const key = r.class_id || 'unassigned';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(r);
-    });
-
-    const order = [...state.classes.map(c => c.id), 'unassigned'];
-    const html = order.filter(id => groups.has(id)).map(id => {
-      const rows = groups.get(id);
-      const cls = state.classes.find(c => c.id === id);
-      const title = cls ? classLabel(cls) : 'Unassigned';
+    const sections = orderedResults(classFilter?.value, examFilter?.value);
+    const html = sections.map(({cls,title,groups,count}) => {
       const grade = cls?.grade_level ? `Grade ${cls.grade_level}` : 'Section';
       return `
         <section class="panel results-section">
-          <div class="panel-head"><div><span class="kicker">${esc(grade)}</span><h3>${esc(title)}</h3><p>${rows.length} result${rows.length === 1 ? '' : 's'} in this section</p></div></div>
+          <div class="panel-head"><div><span class="kicker">${esc(grade)}</span><h3>${esc(title)}</h3><p>${count} result${count === 1 ? '' : 's'} in this section</p></div></div>
           <div class="table-wrap"><table><thead><tr><th>Student</th><th>Exam</th><th>Score</th><th>Percentage</th><th>Review</th><th>Date</th><th>Actions</th></tr></thead><tbody>
-            ${rows.map(r => `<tr><td><strong>${esc(r.student_name || 'Unnamed student')}</strong></td><td>${esc(examTitle(r.exam_id))}</td><td><b>${r.score}/${r.total_items}</b></td><td>${r.percentage}%</td><td>${r.review_count ? `<span class="badge warn">${r.review_count} review</span>` : '<span class="badge good">Clear</span>'}</td><td>${new Date(r.created_at).toLocaleDateString()}</td><td><div class="result-actions"><button class="mini-action result-edit-btn" data-edit-result="${r.id}">Preview / Edit</button><button class="mini-action danger-action" data-delete-result="${r.id}">Delete</button></div></td></tr>`).join('')}
+            ${groups.map(({label,rows}) => `<tr><th scope="rowgroup" colspan="7" style="text-align:left;background:#eff6ff">${label}</th></tr>${rows.map(r => `<tr><td><strong>${esc(r.student_name || 'Unnamed student')}</strong></td><td>${esc(examTitle(r.exam_id))}</td><td><b>${r.score}/${r.total_items}</b></td><td>${r.percentage}%</td><td>${r.review_count ? `<span class="badge warn">${r.review_count} review</span>` : '<span class="badge good">Clear</span>'}</td><td>${new Date(r.created_at).toLocaleDateString()}</td><td><div class="result-actions"><button class="mini-action result-edit-btn" data-edit-result="${r.id}">Preview / Edit</button><button class="mini-action danger-action" data-delete-result="${r.id}">Delete</button></div></td></tr>`).join('')}`).join('')}
           </tbody></table></div>
         </section>`;
     }).join('');
@@ -1497,10 +1517,10 @@
 
   async function exportResultsExcel() {
     if (!window.ExcelJS) { toast('Excel export library is not available. Reload GradeDock while online, then try again.', 'warn'); return; }
-    const filtered = state.results.filter(r =>
-      (!$('#resultClassFilter')?.value || r.class_id === $('#resultClassFilter').value) &&
-      (!$('#resultExamFilter')?.value || r.exam_id === $('#resultExamFilter').value)
-    );
+    const sections = orderedResults($('#resultClassFilter')?.value, $('#resultExamFilter')?.value);
+    const ordered = sections.flatMap(section => section.groups.flatMap(({label,rows}) =>
+      rows.map(result => ({result,label}))));
+    const filtered = ordered.map(entry=>entry.result);
     if (!filtered.length) { toast('There are no results to export for the current filter.', 'warn'); return; }
 
     processModal('Preparing Excel…', 'Formatting GradeDock results with clear headers, borders, colors, and readable dates.', '⇩');
@@ -1508,7 +1528,7 @@
       const workbook = new ExcelJS.Workbook();
       workbook.creator = 'GradeDock'; workbook.created = new Date();
       const ws = workbook.addWorksheet('Results', { views: [{ state:'frozen', ySplit:5 }] });
-      const headers = ['Section','Grade Level','Student','Exam','Score','Total','Percentage','Review','Date'];
+      const headers = ['Section','Grade Level','Student','Exam','Score','Total','Percentage','Review','Date','Group'];
       ws.mergeCells(1,1,1,headers.length);
       const title = ws.getCell(1,1); title.value = 'GradeDock Results';
       title.font = { bold:true, size:18, color:{argb:'FFFFFFFF'} };
@@ -1538,13 +1558,16 @@
         cell.border = { top:{style:'thin',color:{argb:'FF9FB3D1'}}, left:{style:'thin',color:{argb:'FF9FB3D1'}}, bottom:{style:'thin',color:{argb:'FF9FB3D1'}}, right:{style:'thin',color:{argb:'FF9FB3D1'}} };
       });
 
-      filtered.forEach((r, idx) => {
+      ordered.forEach(({result:r,label}, idx) => {
         const cls = state.classes.find(c => c.id === r.class_id);
         const row = ws.addRow([
           resultClassLabel(r), r.grade_level || cls?.grade_level || '', r.student_name || 'Unnamed student',
           examTitle(r.exam_id), Number(r.score || 0), Number(r.total_items || 0), Number(r.percentage || 0)/100,
-          Number(r.review_count || 0), r.created_at ? new Date(r.created_at) : ''
+          Number(r.review_count || 0), r.created_at ? new Date(r.created_at) : '', label
         ]);
+        if (idx === 0 || ordered[idx-1].label !== label || ordered[idx-1].result.class_id !== r.class_id) {
+          row.getCell(10).font = {bold:true,color:{argb:'FF1D4ED8'}};
+        }
         row.height = 22;
         row.eachCell(cell => {
           cell.border = { top:{style:'thin',color:{argb:'FFD6DEE9'}}, left:{style:'thin',color:{argb:'FFD6DEE9'}}, bottom:{style:'thin',color:{argb:'FFD6DEE9'}}, right:{style:'thin',color:{argb:'FFD6DEE9'}} };
@@ -1560,7 +1583,7 @@
         if (Number(r.review_count || 0) > 0) { row.getCell(8).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFF5D6'}}; row.getCell(8).font={bold:true,color:{argb:'FF92400E'}}; }
       });
       ws.autoFilter = { from:{row:5,column:1}, to:{row:5+filtered.length,column:headers.length} };
-      [18,12,28,28,10,10,13,10,24].forEach((w,i)=>{ ws.getColumn(i+1).width=w; });
+      [18,12,28,28,10,10,13,10,24,16].forEach((w,i)=>{ ws.getColumn(i+1).width=w; });
 
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
