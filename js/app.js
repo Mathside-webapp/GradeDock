@@ -201,7 +201,7 @@
     return `
       <div class="exam-row">
         <div class="exam-icon">${exam.question_count}</div>
-        <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • A–${String.fromCharCode(64 + Number(exam.choice_count || 4))} • ${count} scan${count === 1 ? '' : 's'}</small></div>
+        <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)} • ${count} scan${count === 1 ? '' : 's'}</small></div>
         ${compact ? '' : '<span class="muted">Answer sheet available anytime</span>'}
         <div class="row-actions exam-actions">
           <button class="mini-action sheet-download-action" data-sheet-pdf="${exam.id}" title="Download scanner-ready answer sheet as PDF">${pdfLabel}</button>
@@ -354,7 +354,7 @@
       }));
 
       const answerRows = () => answers.map(a => {
-        const options = ['', ...Array.from({ length: choiceCount }, (_, i) => String.fromCharCode(65 + i))]
+        const options = ['', ...window.GradeDockSheet.choicesFor(exam, a.question_number)]
           .map(v => `<option value="${v}" ${v === a.student_answer ? 'selected' : ''}>${v || 'Blank'}</option>`).join('');
         return `<div class="saved-answer-row ${a.is_correct ? 'is-correct' : 'is-wrong'}">
           <b>${a.question_number}</b>
@@ -637,6 +637,7 @@
           <label>Number of items<input id="qCount" name="question_count" type="number" min="5" max="50" value="40" required></label>
           <label>Choices<select id="choiceCount" name="choice_count"><option value="4">A–D</option><option value="5">A–E</option></select></label>
         </div>
+        <label>True or False items (optional)<input id="tfItems" placeholder="e.g. 1-10 or 31-40" autocomplete="off"><small>Leave blank for multiple choice. Enter item numbers or ranges. For an all True/False exam, enter 1 through the last item as a range.</small></label>
         <div class="excel-key-box">
           <div><strong>Excel answer-key workflow</strong><small>Download the template, choose the item count inside Excel, fill the active yellow answer rows, then import it. GradeDock will use the item count stored in the workbook.</small></div>
           <div class="excel-key-actions"><button type="button" id="downloadKeyTemplate" class="btn btn-soft">⇩ Download Excel template</button><button type="button" id="importKeyBtn" class="btn btn-soft">⇧ Import completed Excel</button><input id="keyWorkbookInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></div>
@@ -648,7 +649,8 @@
     const examDraft = () => ({
       title: $('#examTitleInput').value.trim() || 'Untitled Exam',
       question_count: Number($('#qCount').value || 40),
-      choice_count: Number($('#choiceCount').value || 4)
+      choice_count: Number($('#choiceCount').value || 4),
+      tf_items: window.GradeDockSheet.parseTfItems($('#tfItems').value, Number($('#qCount').value || 40))
     });
 
     const draftKey = () => Array.from({ length: Number($('#qCount').value || 0) }, (_, i) =>
@@ -658,12 +660,14 @@
     const draw = (keep = []) => {
       const n = Number($('#qCount').value);
       const c = Number($('#choiceCount').value);
+      let tf;
+      try { tf = window.GradeDockSheet.parseTfItems($('#tfItems').value,n); $('#tfItems').setCustomValidity(''); }
+      catch(err) { $('#tfItems').setCustomValidity(err.message); return; }
       $('#keyGrid').innerHTML = Array.from({ length: n }, (_, i) => `
         <div class="radio-key-row">
           <span class="radio-key-number">${i + 1}</span>
           <div class="key-radio-options" role="radiogroup" aria-label="Correct answer for item ${i + 1}">
-            ${Array.from({ length: c }, (_, j) => {
-              const v = String.fromCharCode(65 + j);
+            ${window.GradeDockSheet.choicesFor({choice_count:c,tf_items:tf}, i+1).map(v => {
               return `<label class="key-radio-choice"><input type="radio" name="create-key-${i}" data-key-radio="${i}" value="${v}" ${keep[i] === v ? 'checked' : ''}><span>${v}</span></label>`;
             }).join('')}
           </div>
@@ -679,6 +683,7 @@
     draw();
     $('#qCount').oninput = () => draw(draftKey());
     $('#choiceCount').onchange = () => draw(draftKey());
+    $('#tfItems').oninput = () => draw(draftKey());
 
     $('#downloadKeyTemplate').onclick = async () => {
       try {
@@ -695,9 +700,10 @@
         const imported = await window.GradeDockExcel.importTemplate(file);
         $('#qCount').value = imported.questionCount;
         $('#choiceCount').value = String(imported.choiceCount);
+        $('#tfItems').value = window.GradeDockSheet.formatTfItems(imported.tfItems);
         if (imported.title && !$('#examTitleInput').value.trim()) $('#examTitleInput').value = imported.title;
         draw(imported.answers);
-        $('#keyImportStatus').textContent = `Imported ${imported.answers.length} answers • ${imported.questionCount} items • A–${String.fromCharCode(64 + imported.choiceCount)} • ${file.name}`;
+        $('#keyImportStatus').textContent = `Imported ${imported.answers.length} answers • ${imported.questionCount} items • ${window.GradeDockSheet.choicesLabel({choice_count:imported.choiceCount,question_count:imported.questionCount,tf_items:imported.tfItems})} • ${file.name}`;
         toast(`Answer key imported: ${imported.questionCount} items detected`);
       } catch (err) { toast(err.message, 'warn'); }
       e.target.value = '';
@@ -712,6 +718,8 @@
         delete payload.class_id;
         payload.question_count = Number(payload.question_count);
         payload.choice_count = Number(payload.choice_count);
+        const tfItems = window.GradeDockSheet.parseTfItems($('#tfItems').value, payload.question_count);
+        if (tfItems.length) payload.tf_items = tfItems;
         const key = draftKey();
         const hasCompleteKey = key.length === payload.question_count && key.every(Boolean);
         const hasPartialKey = key.some(Boolean) && !hasCompleteKey;
@@ -746,7 +754,7 @@
       <div class="modal-head"><div><span class="kicker">${keyError ? 'EXAM SAVED · KEY NEEDS ATTENTION' : 'EXAM READY'}</span><h3>${esc(exam.title)}</h3><p>${hasKey ? 'The exam and answer key are saved.' : 'The exam is saved. You can download the answer sheet now and add the correct answers later.'}</p></div><button class="icon-btn" data-close-modal>✕</button></div>
       ${keyError ? `<div role="alert" class="gd-key-save-warning"><strong>Answer key not saved</strong><p>${esc(keyError)}</p><small>After fixing Supabase, open Exams → Set / Update Answer Key. Do not create the exam again.</small></div>` : ''}
       <div class="exam-ready-body">
-        <div class="exam-ready-summary"><strong>${exam.question_count} items</strong><span>A–${String.fromCharCode(64 + Number(exam.choice_count || 4))} choices</span></div>
+        <div class="exam-ready-summary"><strong>${exam.question_count} items</strong><span>${window.GradeDockSheet.choicesLabel(exam)} choices</span></div>
         <button id="createdDownloadSheetPdf" class="btn btn-primary btn-block">⇩ Download Answer Sheet PDF</button>
         <button id="createdDownloadSheetPng" class="btn btn-soft btn-block">⇩ Download Answer Sheet Image (PNG)</button>
         <button id="createdManageKey" class="btn btn-soft btn-block">✎ ${hasKey ? 'Update Answer Key' : 'Add Answer Key Later'}</button>
@@ -804,8 +812,7 @@
       return `<div class="radio-key-row">
         <span class="radio-key-number">${i + 1}</span>
         <div class="key-radio-options" role="radiogroup" aria-label="Correct answer for item ${i + 1}">
-          ${Array.from({ length: Number(exam.choice_count || 4) }, (_, j) => {
-            const value = String.fromCharCode(65 + j);
+          ${window.GradeDockSheet.choicesFor(exam,i+1).map(value => {
             return `<label class="key-radio-choice"><input type="radio" name="manual-key-${i}" data-manual-key-radio="${i}" value="${value}" ${current === value ? 'checked' : ''}><span>${value}</span></label>`;
           }).join('')}
         </div>
@@ -819,7 +826,7 @@
     modal(`
       <div class="modal-head"><div><span class="kicker">ANSWER KEY</span><h3>${esc(exam.title)}</h3><p>Enter the correct answers manually, or use the Excel template. A complete key is only required when you are ready to scan and score papers.</p></div><button class="icon-btn" data-close-modal>✕</button></div>
       <div class="exam-ready-body key-manager-body">
-        <div class="exam-ready-summary"><strong>${currentKey.length === Number(exam.question_count) && currentKey.every(Boolean) ? 'Key ready' : 'No complete key yet'}</strong><span>${exam.question_count} items • A-${String.fromCharCode(64 + Number(exam.choice_count || 4))}</span></div>
+        <div class="exam-ready-summary"><strong>${currentKey.length === Number(exam.question_count) && currentKey.every(Boolean) ? 'Key ready' : 'No complete key yet'}</strong><span>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)}</span></div>
         <div class="manual-key-section">
           <div class="key-head"><strong>Manual answer key</strong><span class="muted">Choose one answer for every item, then save.</span></div>
           <div class="key-grid manual-key-grid">${manualGrid()}</div>
@@ -861,9 +868,12 @@
         if (imported.answers.length !== imported.questionCount || imported.answers.some(x => !x)) {
           throw new Error('Complete every active Correct Answer row in the Excel file before uploading it.');
         }
+        const layoutChanged = imported.questionCount !== Number(exam.question_count) || imported.choiceCount !== Number(exam.choice_count) || window.GradeDockSheet.formatTfItems(imported.tfItems) !== window.GradeDockSheet.formatTfItems(exam.tf_items);
+        if (layoutChanged && state.results.some(r=>r.exam_id===exam.id)) throw new Error('This exam has saved results. Create a new exam to change its question types or layout.');
         await Store.updateExam(exam.id, {
           question_count: imported.questionCount,
           choice_count: imported.choiceCount,
+          ...((imported.tfItems.length || (exam.tf_items || []).length) ? {tf_items: imported.tfItems} : {}),
           ...(imported.title ? { title: imported.title } : {})
         });
         await Store.replaceExamKey(exam.id, imported.answers);
@@ -1061,7 +1071,7 @@
         ? `${r.uncertain} response${r.uncertain === 1 ? '' : 's'} need teacher confirmation before saving to ${r.className}.${mirrorNote}`
       : `All responses were read clearly. This result will be saved to ${r.className}.${mirrorNote}`;
 
-    const choices = ['', ...Array.from({ length: Number(r.exam.choice_count || 4) }, (_, i) => String.fromCharCode(65 + i))];
+    const choicesForReview = number => ['', ...window.GradeDockSheet.choicesFor(r.exam,number)];
     const stateLabel = a => {
       if (a.state === 'multiple') return 'Multiple marks — choose one';
       if (a.state === 'blank') return 'No clear mark — confirm blank or choose';
@@ -1075,7 +1085,7 @@
       <div class="review-help"><strong>${r.orientationAmbiguous ? 'Review all answers: page direction not certain' : r.layoutUncertain ? 'Row-by-row recognition: check highlighted letters' : 'Review highlighted items.'}</strong><span>Check the selected answers, especially Multiple?, Blank?, or Light mark. Confirm items individually or use Confirm All after reviewing. GradeDock will not save until all are confirmed.</span><div class="review-bulk-actions"><span id="reviewPendingCount">${r.uncertain} item${r.uncertain === 1 ? '' : 's'} to confirm</span><button type="button" id="confirmAllReviewBtn" class="btn btn-soft" ${r.uncertain && !r.requiresIndividualReview ? '' : 'disabled'} title="Bulk confirmation is disabled if the printed row positions are uncertain">✓ Confirm All</button></div></div>
       <div class="answer-review">${r.answers.map(a => {
         const needsConfirm = a.state !== 'ok';
-        const options = choices.map(x => `<option value="${x}" ${x === a.answer ? 'selected' : ''}>${x || 'Blank'}</option>`).join('');
+        const options = choicesForReview(a.question).map(x => `<option value="${x}" ${x === a.answer ? 'selected' : ''}>${x || 'Blank'}</option>`).join('');
         return `<div class="answer-chip ${needsConfirm ? 'uncertain needs-confirm' : a.isCorrect ? 'correct' : 'wrong'}" data-answer-chip="${a.question}">
           <b>${a.question}</b>
           <select data-review="${a.question}" aria-label="Answer for item ${a.question}">${options}</select>
@@ -1285,7 +1295,7 @@
 
     const key = await Store.examKey(examId);
     const choiceCount = Number(exam.choice_count || 4);
-    const choices = Array.from({ length: choiceCount }, (_, i) => String.fromCharCode(65 + i));
+    const choices = [...new Set(Array.from({length:Number(exam.question_count)},(_,i)=>window.GradeDockSheet.choicesFor(exam,i+1)).flat())].sort((a,b)=>['A','B','C','D','E','T','F'].indexOf(a)-['A','B','C','D','E','T','F'].indexOf(b));
     const questionCount = Number(exam.question_count || key.length || 0);
     const sorted = [...usable].sort((a, b) => Number(b.result.score || 0) - Number(a.result.score || 0) || String(a.result.student_name || '').localeCompare(String(b.result.student_name || '')) || String(a.result.id || '').localeCompare(String(b.result.id || '')));
     const groupSize = Analysis.groupSize(sorted.length);
