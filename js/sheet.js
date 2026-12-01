@@ -2,7 +2,48 @@
   const W = 1000, H = 1414;
   const marker = 30;
 
-  function layout(questionCount = 40, choiceCount = 4) {
+  // True/False rows are defined by the exam, not inferred from a student's marks.
+  function parseTfItems(value, total) {
+    const out = new Set();
+    if (!String(value ?? '').trim()) return [];
+    for (const part of String(value).trim().split(',')) {
+      const m = part.trim().match(/^(\d+)\s*(?:[-–]\s*(\d+))?$/);
+      if (!m) throw new Error('Use item numbers or ranges, for example 1-10, 25.');
+      const lo = Number(m[1]), hi = Number(m[2] || m[1]);
+      if (lo < 1 || hi < lo || hi > Number(total)) throw new Error('Item numbers must be within 1–' + total + '.');
+      for (let i = lo; i <= hi; i++) out.add(i);
+    }
+    return [...out].sort((a,b)=>a-b);
+  }
+  function formatTfItems(items = []) {
+    const n = [...new Set((items || []).map(Number))].sort((a,b)=>a-b), parts = [];
+    for (let i=0;i<n.length;i++) {
+      const start=n[i]; while (i+1<n.length && n[i+1]===n[i]+1) i++;
+      parts.push(start===n[i]?String(start):start+'-'+n[i]);
+    }
+    return parts.join(', ');
+  }
+  function isIdentification(exam, number) { return (exam?.id_items || []).map(Number).includes(Number(number)); }
+  function parseIdItems(value, total, tf = []) {
+    const items = parseTfItems(value, total);
+    if(items.some(n=>tf.includes(n))) throw new Error('True/False and Identification ranges must not overlap.');
+    return items;
+  }
+  function normalizeAnswer(value) { return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase(); }
+  function matchesAnswer(answer,key,identification=false) {
+    if(!String(answer ?? '').trim()) return false;
+    return identification ? String(key ?? '').split('|').some(v=>normalizeAnswer(v) && normalizeAnswer(v)===normalizeAnswer(answer)) : answer===key;
+  }
+  function choicesFor(exam, number) {
+    if (isIdentification(exam, number)) return [];
+    return (exam?.tf_items || []).map(Number).includes(Number(number)) ? ['T','F'] :
+      Array.from({length: Number(exam?.choice_count || 4)}, (_,i)=>String.fromCharCode(65+i));
+  }
+  function choicesLabel(exam) {
+    const count=(exam?.tf_items || []).length, mc='A–'+String.fromCharCode(64+Number(exam?.choice_count||4));
+    const id=(exam?.id_items || []).length; return [Number(exam?.question_count||40)>count+id ? mc : '', count ? 'T/F' : '', id ? 'Identification' : ''].filter(Boolean).join(' + ');
+  }
+  function layout(questionCount = 40, choiceCount = 4, tfItems = [], idItems = []) {
     const q = Math.max(1, Number(questionCount || 40));
     const c = Math.max(2, Math.min(5, Number(choiceCount || 4)));
     const columns = q > 25 ? 2 : 1;
@@ -27,9 +68,10 @@
       const y = rowTop + row * rowGap;
       const item = { number: i + 1, y, numberX: groupX, groupX, bubbles: [] };
       const startX = bubbleStart + (col ? secondOffset : 0);
-      for (let j = 0; j < c; j++) {
-        item.bubbles.push({ x: startX + j * bubbleGap, y, choice: String.fromCharCode(65 + j) });
-      }
+      item.identification = (idItems || []).map(Number).includes(i+1);
+      if(item.identification) item.writeBox={x:groupX+42,y:y-16,w:columns===2?300:354,h:30};
+      const choices=choicesFor({choice_count:c,tf_items:tfItems,id_items:idItems}, i+1);
+      choices.forEach((choice,j)=>item.bubbles.push({x:startX+j*bubbleGap,y,choice}));
       items.push(item);
     }
 
@@ -77,7 +119,7 @@
   function downloadPdf(exam, teacherName = 'Teacher') {
     const q = Number(exam.question_count || 40);
     const c = Number(exam.choice_count || 4);
-    const L = layout(q, c);
+    const L = layout(q, c, exam.tf_items, exam.id_items);
     const PW = 595.28, PH = 841.89;
     const sx = PW / W, sy = PH / H;
     const x = n => n * sx;
@@ -137,7 +179,7 @@
     L.markers.forEach(m => rect(m.x, m.y, marker, marker, true));
 
     text(exam.title || 'Assessment', 500, 98, 23, true, 'center');
-    text(`${q}-Item Test | Shade one answer for each item`, 500, 130, 8, false, 'center');
+    text(`${q}-Item Test | ${(exam.id_items || []).length ? 'Shade circles or write answers in boxes' : 'Shade one answer for each item'}`, 500, 130, 8, false, 'center');
 
     text('Name:', 72, 184, 8, true);
     line(118, 190, 598, 190, 0.8);
@@ -145,9 +187,9 @@
     line(690, 190, 922, 190, 0.8);
 
     roundedRect(58, 215, 884, 48, 10, false, 0.7);
-    text('Directions: Completely shade one circle for each item. Use a dark pencil or pen.', 78, 244, 7.3, false);
+    text((exam.id_items || []).length ? 'Directions: Shade circles. Write answers neatly in boxes.' : 'Directions: Completely shade one circle for each item. Use a dark pencil or pen.', 78, 244, 7.3, false);
     circle(816, 239, 10);
-    text('A', 816, 242, 6.5, true, 'center');
+    text((choicesFor(exam,1)[0] || 'A'), 816, 242, 6.5, true, 'center');
     text('Example', 838, 244, 7.1, false);
 
     const answerTop = 286, answerBottom = 1320, headerY = 316, headerDividerY = 334;
@@ -160,11 +202,12 @@
       const first = L.items.find(item => item.groupX === L.groups[col]);
       if (!first) continue;
       text('ITEM', first.numberX, headerY, 8.4, true, 'center');
-      first.bubbles.forEach(b => text(b.choice, b.x, headerY, 8.4, true, 'center'));
+      if ((exam.id_items || []).length || (exam.tf_items || []).length) text((exam.id_items || []).length ? 'ANSWER' : 'SHADE ONE', ((exam.id_items || []).length ? first.numberX+120 : first.bubbles[0].x+32), headerY, 8.4, true, 'center'); else first.bubbles.forEach(b => text(b.choice, b.x, headerY, 8.4, true, 'center'));
     }
 
     L.items.forEach((item, idx) => {
       text(String(item.number), item.numberX, item.y + 4, 10.4, true, 'center');
+      if(item.identification){const b=item.writeBox; roundedRect(b.x,b.y,b.w,b.h,3,false,0.65);}
       item.bubbles.forEach(b => {
         circle(b.x, b.y, 12);
         text(b.choice, b.x, b.y + 2.8, 6.6, true, 'center');
@@ -179,7 +222,7 @@
       }
     });
 
-    text(`${q} items | A-${String.fromCharCode(64 + c)}`, 500, 1355, 6.5, false, 'center');
+    text(`${q} items | ${choicesLabel(exam).replace(/–/g,'-')}`, 500, 1355, 6.5, false, 'center');
 
     const content = commands.join('\n');
     const objects = [];
@@ -207,7 +250,7 @@
   function renderCanvas(exam, teacherName = 'Teacher', scale = 2) {
     const q = Number(exam.question_count || 40);
     const c = Number(exam.choice_count || 4);
-    const L = layout(q, c);
+    const L = layout(q, c, exam.tf_items, exam.id_items);
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(W * scale);
     canvas.height = Math.round(H * scale);
@@ -256,7 +299,7 @@
     L.markers.forEach(m => ctx.fillRect(m.x - marker / 2, m.y - marker / 2, marker, marker));
 
     drawText(exam.title || 'Assessment', 500, 98, 34, true, 'center');
-    drawText(`${q}-Item Test | Shade one answer for each item`, 500, 132, 13, false, 'center');
+    drawText(`${q}-Item Test | ${(exam.id_items || []).length ? 'Shade circles or write answers in boxes' : 'Shade one answer for each item'}`, 500, 132, 13, false, 'center');
 
     drawText('Name:', 72, 184, 13, true);
     drawLine(118, 190, 598, 190, 1.1);
@@ -264,9 +307,9 @@
     drawLine(690, 190, 922, 190, 1.1);
 
     roundRect(58, 215, 884, 48, 10, 1);
-    drawText('Directions: Completely shade one circle for each item. Use a dark pencil or pen.', 78, 245, 11, false);
+    drawText((exam.id_items || []).length ? 'Directions: Shade circles. Write answers neatly in boxes.' : 'Directions: Completely shade one circle for each item. Use a dark pencil or pen.', 78, 245, 11, false);
     drawCircle(816, 239, 10);
-    drawText('A', 816, 243, 9, true, 'center');
+    drawText((choicesFor(exam,1)[0] || 'A'), 816, 243, 9, true, 'center');
     drawText('Example', 838, 245, 11, false);
 
     const answerTop = 286, answerBottom = 1320, headerY = 318, headerDividerY = 334;
@@ -279,11 +322,12 @@
       const first = L.items.find(item => item.groupX === L.groups[col]);
       if (!first) continue;
       drawText('ITEM', first.numberX, headerY, 12, true, 'center');
-      first.bubbles.forEach(b => drawText(b.choice, b.x, headerY, 12, true, 'center'));
+      if ((exam.id_items || []).length || (exam.tf_items || []).length) drawText((exam.id_items || []).length ? 'ANSWER' : 'SHADE ONE', ((exam.id_items || []).length ? first.numberX+120 : first.bubbles[0].x+32), headerY, 12, true, 'center'); else first.bubbles.forEach(b => drawText(b.choice, b.x, headerY, 12, true, 'center'));
     }
 
     L.items.forEach((item, idx) => {
       drawText(String(item.number), item.numberX, item.y + 5.5, 17, true, 'center');
+      if(item.identification){const b=item.writeBox; drawLine(b.x,b.y,b.x+b.w,b.y,0.9); drawLine(b.x,b.y+b.h,b.x+b.w,b.y+b.h,0.9); drawLine(b.x,b.y,b.x,b.y+b.h,0.9); drawLine(b.x+b.w,b.y,b.x+b.w,b.y+b.h,0.9);}
       item.bubbles.forEach(b => {
         drawCircle(b.x, b.y, 12);
         drawText(b.choice, b.x, b.y + 3.5, 9.5, true, 'center');
@@ -297,7 +341,7 @@
       }
     });
 
-    drawText(`${q} items | A-${String.fromCharCode(64 + c)}`, 500, 1358, 10, false, 'center');
+    drawText(`${q} items | ${choicesLabel(exam).replace(/–/g,'-')}`, 500, 1358, 10, false, 'center');
     return canvas;
   }
 
@@ -311,9 +355,9 @@
 
   function printableHtml(exam, teacherName = 'Teacher') {
     const q = Number(exam.question_count || 40), c = Number(exam.choice_count || 4);
-    const L = layout(q, c);
+    const L = layout(q, c, exam.tf_items, exam.id_items);
     const bubbleRows = L.items.map((item, idx) => {
-      const opts = item.bubbles.map(b => `<span class="opt" style="left:${b.x / 10}%"><i>${b.choice}</i></span>`).join('');
+      const opts = item.identification ? `<span style="position:absolute;left:${item.writeBox.x/10}%;width:${item.writeBox.w/10}%;height:${item.writeBox.h*297/1414}mm;top:50%;transform:translateY(-53.333%);border:0.25mm solid #111;border-radius:0.5mm"></span>` : item.bubbles.map(b => `<span class="opt" style="left:${b.x / 10}%"><i>${b.choice}</i></span>`).join('');
       const rowInCol = L.columns === 2 && idx >= L.rows ? idx - L.rows : idx;
       const blockLeft = L.columns === 2 ? (idx >= L.rows ? 52.6 : 5.8) : 25.2;
       const blockWidth = L.columns === 2 ? 41.6 : 49.6;
@@ -329,17 +373,17 @@
     const heads = L.groups.map(groupX => {
       const first = L.items.find(item => item.groupX === groupX);
       if (!first) return '';
-      const opts = first.bubbles.map(b => `<span style="left:${b.x/10}%">${b.choice}</span>`).join('');
+      const opts = (exam.id_items || []).length || (exam.tf_items || []).length ? `<span style="left:${((exam.id_items || []).length ? first.numberX+120 : first.bubbles[0].x+32)/10}%">${(exam.id_items || []).length ? "ANSWER" : "SHADE ONE"}</span>` : first.bubbles.map(b => `<span style="left:${b.x/10}%">${b.choice}</span>`).join('');
       return `<div class="col-head"><b style="left:${first.numberX/10}%">ITEM</b>${opts}</div>`;
     }).join('');
     return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(exam.title)} - Answer Sheet</title><style>
       @page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;color:#111;background:#eee}.toolbar{position:fixed;z-index:9;left:0;right:0;top:0;padding:10px;text-align:center;background:#172033;color:#fff}.toolbar button{padding:9px 16px;border:0;border-radius:8px;font-weight:700;cursor:pointer}.sheet{position:relative;width:210mm;height:297mm;margin:55px auto 15px;background:#fff;overflow:hidden;border:0.55mm solid #111;border-radius:5mm}.marker{position:absolute;background:#000}.title{position:absolute;left:8%;right:8%;top:5.2%;text-align:center}.exam{font-size:22pt;font-weight:800;line-height:1.05}.sub{margin-top:2mm;font-size:8.5pt}.meta{display:grid;grid-template-columns:1fr 42mm;gap:9mm;position:absolute;left:7.2%;right:7.8%;top:11.4%;font-size:9pt}.field{display:flex;align-items:flex-end;gap:3mm}.field b{font-size:8pt}.field i{flex:1;border-bottom:0.3mm solid #111;height:6mm}.instructions{position:absolute;left:5.8%;right:5.8%;top:15.2%;height:10.1mm;border:0.25mm solid #555;border-radius:2.4mm;padding:2.4mm 3mm;font-size:7.2pt;display:flex;align-items:center}.example{margin-left:auto;display:flex;align-items:center;gap:2mm}.example i,.opt i{font-style:normal;display:flex;align-items:center;justify-content:center;border:0.3mm solid #111;border-radius:50%;font-weight:700}.example i{width:5mm;height:5mm;font-size:6.5pt}.answer-block{position:absolute;top:20.23%;height:73.13%;border:0.3mm solid #111;border-radius:3mm}.answer-block:after{content:'';position:absolute;left:4%;right:4%;top:4.64%;border-top:0.2mm solid #777}.answer-block.left{left:5.8%;width:41.6%}.answer-block.right{left:52.6%;width:41.6%}.answer-block.single{left:25.2%;width:49.6%}.col-head{position:absolute;inset:0;pointer-events:none;font-size:8pt;font-weight:700}.col-head b,.col-head span{position:absolute;top:22.42%;transform:translate(-50%,-50%)}.qrow{position:absolute;left:0;right:0;height:5mm;transform:translateY(-50%)}.qno{position:absolute;transform:translate(-50%,-50%);top:50%;font-size:11pt;font-weight:800}.opt{position:absolute;transform:translate(-50%,-50%);top:50%}.opt i{width:5.1mm;height:5.1mm;font-size:6.5pt}.row-divider{position:absolute;border-top:0.15mm solid rgba(0,0,0,.18)}.footer{position:absolute;bottom:2.8%;left:10%;right:10%;text-align:center;font-size:6.5pt;color:#555}@media print{body{background:#fff}.toolbar{display:none}.sheet{margin:0}}
-    </style></head><body><div class="toolbar"><button onclick="window.print()">Print answer sheet</button></div><main class="sheet">${markers}<div class="title"><div class="exam">${escapeHtml(exam.title)}</div><div class="sub">${q}-Item Test | Shade one answer for each item</div></div><div class="meta"><div class="field"><b>Name:</b><i></i></div><div class="field"><b>Section:</b><i></i></div></div><div class="instructions"><span>Directions: Completely shade one circle for each item. Use a dark pencil or pen.</span><span class="example"><i>A</i> Example</span></div>${blocks}${heads}${bubbleRows}<div class="footer">${q} items | A-${String.fromCharCode(64 + c)}</div></main></body></html>`;
+    </style></head><body><div class="toolbar"><button onclick="window.print()">Print answer sheet</button></div><main class="sheet">${markers}<div class="title"><div class="exam">${escapeHtml(exam.title)}</div><div class="sub">${q}-Item Test | ${(exam.id_items || []).length ? 'Shade circles or write answers in boxes' : 'Shade one answer for each item'}</div></div><div class="meta"><div class="field"><b>Name:</b><i></i></div><div class="field"><b>Section:</b><i></i></div></div><div class="instructions"><span>${(exam.id_items || []).length ? 'Directions: Shade circles. Write answers neatly in boxes.' : 'Directions: Completely shade one circle for each item. Use a dark pencil or pen.'}</span><span class="example"><i>${(choicesFor(exam,1)[0] || 'A')}</i> Example</span></div>${blocks}${heads}${bubbleRows}<div class="footer">${q} items | ${choicesLabel(exam).replace(/–/g,'-')}</div></main></body></html>`;
   }
 
   function escapeHtml(s='') {
     return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
   }
 
-  window.GradeDockSheet = { layout, printableHtml, downloadPdf, downloadPng, renderCanvas, width: W, height: H };
+  window.GradeDockSheet = { parseTfItems, parseIdItems, isIdentification, matchesAnswer, normalizeAnswer, formatTfItems, choicesFor, choicesLabel, layout, printableHtml, downloadPdf, downloadPng, renderCanvas, width: W, height: H };
 })();

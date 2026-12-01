@@ -384,6 +384,15 @@
       return out;
     },
 
+    async readIdentification(crop) {
+      if (!crop || !window.Tesseract?.createWorker) return '';
+      try {
+        if(!this._idWorkerPromise) this._idWorkerPromise=window.Tesseract.createWorker('eng').then(async w=>{await w.setParameters({tessedit_pageseg_mode:'7',preserve_interword_spaces:'1'});return w;});
+        const worker=await this._idWorkerPromise;
+        const r=await worker.recognize(crop);
+        return String(r?.data?.text||'').replace(/\s+/g,' ').trim().slice(0,500);
+      } catch(e){ console.warn('Identification OCR unavailable',e); return ''; }
+    },
     async readStudentName(canvas, H, orientationTransform = 'identity') {
       if (!window.Tesseract?.createWorker) {
         return { text: '', available: false, reason: 'OCR library unavailable' };
@@ -494,7 +503,7 @@
       if (polygonArea < canvas.width*canvas.height*.045)
         throw new Error('The paper appears too far away or partly outside the photo. Move closer while keeping the entire page visible.');
       const src = markers.map(m => [m.x, m.y]);
-      const L = window.GradeDockSheet.layout(Number(exam.question_count), Number(exam.choice_count));
+      const L = exam.sheet_layout ? window.GradeDockDesigner.layout(exam) : window.GradeDockSheet.layout(Number(exam.question_count), Number(exam.choice_count), exam.tf_items, exam.id_items);
       const dst = L.markers.map(m => [m.x, m.y]);
       const H = this.solveHomography(dst, src);
 
@@ -566,13 +575,22 @@
         const step=Math.max(1,Math.floor(L.items.length/20));
         for(let n=0;n<L.items.length;n+=step){
           const item=L.items[n];
+          if(item.identification){
+            const b=item.writeBox;
+            for(let x=b.x+12;x<b.x+b.w-10;x+=22){
+              for(const [yy,dy] of [[b.y,-5],[b.y+b.h,5]]){
+                ringTotal+=clamp((at(x,yy+dy)-Math.min(at(x,yy-1),at(x,yy),at(x,yy+1)))/90,-.6,1);rings++;
+              }
+            }
+          }
           for(const b of item.bubbles){
             for(let k=0;k<12;k++){
               const a=k*Math.PI/6,co=Math.cos(a),si=Math.sin(a);
               // Printed ring has radius 12. The area immediately outside it
               // should be paper regardless of the filled choice.
-              const inside=at(b.x+12*co,b.y+12*si);
-              const outside=at(b.x+18*co,b.y+18*si);
+              const radius=b.r||12;
+              const inside=at(b.x+radius*co,b.y+radius*si);
+              const outside=at(b.x+(radius+6)*co,b.y+(radius+6)*si);
               ringTotal+=clamp((outside-inside)/90,-.6,1);
               rings++;
             }
@@ -617,6 +635,11 @@
       const orientationCandidates=['identity','rotate90','rotate180','rotate270',
         'mirror0','mirror90','mirror180','mirror270']
         .map(orientationScore).sort((a,b)=>b.score-a.score);
+      if(L.custom){
+        const check=(transform)=>L.codeRegions.some(region=>{let bits='';for(let i=0;i<L.codeBits.length;i++){let dark=0;for(const fx of [.25,.5,.75])for(const fy of [.25,.5,.75]){const t=this.transformCanonicalPoint(region.x+i*region.pitch+region.w*fx,region.y+region.h*fy,transform);const p=this.map(H,t.x,t.y);if(grayAtSource(p.x,p.y,rawPix)<pagePaper*.60)dark++;}bits+=dark>=5?'1':'0';}return bits===L.codeBits;});
+        const match=orientationCandidates.find(c=>check(c.transform));if(!match)throw new Error('Form code does not match this saved layout or is unreadable. Select the correct exam and photograph the entire printed sheet.');
+        orientationCandidates.splice(orientationCandidates.indexOf(match),1);orientationCandidates.unshift({...match,score:2});
+      }
       const winner=orientationCandidates[0],runnerUp=orientationCandidates[1];
       // Do not reject a photograph because fine print is blurry. When the
       // structural score is inconclusive the sheet may be blurred, too small,
@@ -645,21 +668,22 @@
             const p=mapCanonical(b.x+ox+Math.cos(angle)*radius,b.y+oy+Math.sin(angle)*radius);
             return grayAtSource(p.x,p.y);
           };
-          sum+=(sample(16)-sample(12))/255;
+          sum+=(sample((b.r||12)+4)-sample(b.r||12))/255;
         }
         return sum/24;
       };
       // Paper curl can move a row more than a few pixels after a four-corner
       // warp. Search less than half a row/choice spacing, then refine each ring.
       const rowGap=L.rows>1?(L.rowBottom-L.rowTop)/(L.rows-1):48;
-      const maxY=Math.min(18,Math.floor(rowGap*.36));
+      const maxY=L.custom?4:Math.min(18,Math.floor(rowGap*.36));
       for(const item of L.items){
+        if(item.identification) { rowOffsets.set(item.number,{score:1,x:0,y:0}); alignedRows++; continue; }
         let best={score:-Infinity,x:0,y:0};
         const evaluate=(ox,oy)=>{
           const score=median(item.bubbles.map(b=>ringFit(b,ox,oy)))-.00002*(ox*ox+oy*oy);
           if(score>best.score)best={score,x:ox,y:oy};
         };
-        for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=-16;ox<=16;ox+=2)evaluate(ox,oy);
+        for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=L.custom?-4:-16;ox<=(L.custom?4:16);ox+=2)evaluate(ox,oy);
         const coarse={...best};
         for(let oy=coarse.y-1;oy<=coarse.y+1;oy++)for(let ox=coarse.x-1;ox<=coarse.x+1;ox++)evaluate(ox,oy);
         rowOffsets.set(item.number,best);
@@ -679,7 +703,8 @@
       // return the other rows for review rather than throwing away the sheet.
       const layoutUncertain = alignedRows < Math.ceil(L.items.length * .70);
 
-      const bubbleInk = (cx, cy, offset) => {
+      const bubbleInk = (cx, cy, offset, b) => {
+        const radius=b.r||12, ratio=radius/12;
         const sample = (dx,dy) => {
           const p = mapCanonical(cx + offset.x + dx, cy + offset.y + dy);
           return grayAtSource(p.x, p.y, rawPix);
@@ -687,7 +712,7 @@
         const bg = [];
         for (let k=0;k<32;k++) {
           const angle=k*Math.PI/16;
-          bg.push(sample(17*Math.cos(angle),17*Math.sin(angle)));
+          bg.push(sample((radius+5)*Math.cos(angle),(radius+5)*Math.sin(angle)));
         }
         const paper = quantile(bg,.75);
         const span = Math.max(60,paper-25);
@@ -697,8 +722,8 @@
         // printed-letter rectangle (PDF/PNG/browser fonts differ), plus the
         // circle boundary. Do not hunt for the darkest neighbouring pixels.
         for(let dy=-9;dy<=9;dy++) for(let dx=-9;dx<=9;dx++) {
-          if(dx*dx+dy*dy>90.25 || (Math.abs(dx)<=5.5 && Math.abs(dy)<=7.5)) continue;
-          const delta=Math.max(0,paper-sample(dx,dy));
+          if(dx*dx+dy*dy>90.25 || (!b.empty && Math.abs(dx)<=5.5 && Math.abs(dy)<=7.5)) continue;
+          const delta=Math.max(0,paper-sample(dx*ratio,dy*ratio));
           const marked=delta>Math.max(22,span*.14);
           const sector=(dy>=0?2:0)+(dx>=0?1:0);
           sectors[sector].n++;
@@ -713,7 +738,7 @@
           supportedSectors, paper, total:count};
       };
       const measured=L.items.map(item=>({item,raw:item.bubbles.map(b=>{
-        const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b));
+        const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
         return {choice:b.choice,score:metric.score,metric};
       })}));
       const markThreshold=.16, lightMarkThreshold=.24, strongMarkThreshold=.40;
@@ -724,6 +749,18 @@
       let uncertain = 0, correct = 0;
 
       for (const row of measured) {
+        if(row.item.identification){
+          const b=row.item.writeBox, crop=document.createElement('canvas');
+          crop.width=Math.round((b.w-6)*2); crop.height=Math.round((b.h-4)*2);
+          const cc=crop.getContext('2d'), data=cc.createImageData(crop.width,crop.height);
+          for(let y=0;y<crop.height;y++)for(let x=0;x<crop.width;x++){
+            const p=mapCanonical(b.x+3+x/2,b.y+2+y/2), g=grayAtSource(p.x,p.y,rawPix), i=(y*crop.width+x)*4;
+            data.data[i]=data.data[i+1]=data.data[i+2]=g;data.data[i+3]=255;
+          }
+          cc.putImageData(data,0,0); uncertain++;
+          detected.push({question:row.item.number, identification:true, rowConfidence:orientationAmbiguous?0:100, answer:'',key:answerKey[row.item.number-1]||'',isCorrect:false,state:'low',scores:[],crop:orientationAmbiguous?'':crop.toDataURL('image/png')});
+          continue;
+        }
         const scores = row.raw.map(x => ({...x,rawScore:x.score})).sort((a,b)=>b.score-a.score);
         const best=scores[0], second=scores[1];
         const margin=best.score-second.score;
