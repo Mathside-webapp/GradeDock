@@ -145,6 +145,12 @@
       return data;
     },
 
+    async examById(id) {
+      const {data,error}=await client.from('exams').select('*').eq('id',id).single();
+      if(error)throw error;
+      return data;
+    },
+
     async createExam(payload, key = []) {
       const completeKey = Array.isArray(key)
         && key.length === Number(payload.question_count)

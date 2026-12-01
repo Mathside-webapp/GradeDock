@@ -202,7 +202,7 @@
       <div class="exam-row">
         <div class="exam-icon">${exam.question_count}</div>
         <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)} • ${count} scan${count === 1 ? '' : 's'}</small></div>
-        ${compact ? '' : '<span class="muted">Answer sheet available anytime</span>'}
+        ${compact ? '' : (isUnfinishedLayoutCopy(exam)?'<span class="muted">Custom layout not saved — open designer</span>':'<span class="muted">Answer sheet available anytime</span>')}
         <div class="row-actions exam-actions">
           <button class="mini-action" data-design-sheet="${exam.id}">✎ Design Answer Sheet</button>
           <button class="mini-action sheet-download-action" data-sheet-pdf="${exam.id}" title="Download scanner-ready answer sheet as PDF">${pdfLabel}</button>
@@ -228,12 +228,52 @@
     });
   }
 
+  // A copied layout stays a draft until Save. Never insert a copy with null geometry.
+  function isUnfinishedLayoutCopy(exam) {
+    return !exam.sheet_layout && /\(new layout\)/i.test(String(exam.title||''));
+  }
+  function verifySavedLayout(exam, design) {
+    const actual=exam?.sheet_layout;
+    if (!actual || actual.examId !== design.examId || actual.formId !== design.formId ||
+        !Array.isArray(actual.items) || actual.items.length !== design.items.length)
+      throw Error('The custom layout was not saved. Please keep the designer open and retry Save.');
+    return exam;
+  }
+  async function saveExistingLayout(id,design) {
+    if(state.results.some(r=>r.exam_id===id)) throw Error('This exam has saved results. Create a new exam before changing its printed layout.');
+    design.examId=id; design.formId=window.GradeDockDesigner.sign(design);
+    const saved=verifySavedLayout(await Store.updateExam(id,{sheet_layout:design}),design);
+    state.exams=state.exams.map(e=>e.id===id?saved:e);
+    try { await refresh(); } catch(err) { console.warn('Layout saved; list refresh failed',err); }
+    toast('Layout saved. Download the matching PDF or image from Exams.');
+  }
+  function openCopyDesigner(exam,draft) {
+    const id=crypto.randomUUID(), title=exam.title+' (new layout)';
+    const copyExam={id,title,question_count:exam.question_count,choice_count:exam.choice_count,tf_items:exam.tf_items||[],id_items:exam.id_items||[]};
+    window.GradeDockDesigner.open(copyExam,{
+      draft,
+      save:async design=>{
+        design.examId=id; design.formId=window.GradeDockDesigner.sign(design);
+        const key=await Store.examKey(exam.id);
+        let saved, keyError='';
+        try { saved=await Store.createExam({...copyExam,sheet_layout:design},key); }
+        catch(err) { if(!err.createdExam)throw err; saved=err.createdExam; keyError=err.message; }
+        verifySavedLayout(saved,design);
+        state.exams=[saved,...state.exams.filter(e=>e.id!==id)];
+        try { await refresh(); } catch(err) { console.warn('Copy saved; list refresh failed',err); }
+        toast(keyError?'Layout saved. Open the new exam to add its answer key.':'New exam and custom layout saved.',keyError?'warn':'ok');
+        if(keyError)setTimeout(()=>showExamCreatedActions(saved,false,keyError),0);
+      },
+      close:()=>{}
+    });
+  }
   function openDesigner(id,draft) {
     const exam=state.exams.find(e=>e.id===id);if(!exam)return;
     window.GradeDockDesigner.open(exam,{
       draft,
-      save:async design=>{if(state.results.some(r=>r.exam_id===id)) throw Error('This exam has saved results. Create a new exam before changing its printed layout.');await Store.updateExam(id,{sheet_layout:design});await refresh();toast('Layout saved and locked. Download the new sheet from Exams.');},
-      copy:async design=>{const key=await Store.examKey(id);const e=await Store.createExam({title:exam.title+' (new layout)',question_count:exam.question_count,choice_count:exam.choice_count,tf_items:exam.tf_items||[],id_items:exam.id_items||[]},key);await refresh();setTimeout(()=>openDesigner(e.id,design),0);},close:()=>{}
+      save:design=>saveExistingLayout(id,design),
+      copy:async design=>{setTimeout(()=>openCopyDesigner(exam,design),0);},
+      close:()=>{}
     });
   }
   function renderExams() {
@@ -716,18 +756,43 @@
     };
   }
 
-  function downloadSheetPdf(id) {
-    const exam = state.exams.find(x => x.id === id);
-    if (!exam) return;
-    if(exam.sheet_layout) window.GradeDockDesigner.pdf(exam,exam.sheet_layout); else window.GradeDockSheet.downloadPdf(exam, state.user?.full_name || 'Teacher');
-    toast('Answer sheet PDF downloaded');
+  async function loadDownloadExam(id) {
+    const exam=await Store.examById(id);
+    state.exams=state.exams.map(e=>e.id===id?exam:e);
+    if (isUnfinishedLayoutCopy(exam)) {
+      toast('Save this custom answer sheet first. The old template will not be downloaded.','warn');
+      openDesigner(id);
+      return null;
+    }
+    if(exam.sheet_layout){
+      const issues=window.GradeDockDesigner.validate(exam.sheet_layout,exam);
+      if(issues.length)throw Error('Saved layout cannot be exported: '+issues[0]);
+    }
+    return exam;
   }
 
-  function downloadSheetPng(id) {
-    const exam = state.exams.find(x => x.id === id);
-    if (!exam) return;
-    if(exam.sheet_layout){ const c=window.GradeDockDesigner.draw(exam,exam.sheet_layout,3);c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=String(exam.title||'GradeDock').replace(/[^a-z0-9]+/gi,'-').slice(0,70)+'-Answer-Sheet.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}); }else window.GradeDockSheet.downloadPng(exam, state.user?.full_name || 'Teacher');
-    toast('Answer sheet PNG downloaded');
+  async function downloadSheetPdf(id) {
+    try {
+      const exam=await loadDownloadExam(id);if(!exam)return;
+      if(exam.sheet_layout) window.GradeDockDesigner.pdf(exam,exam.sheet_layout);
+      else window.GradeDockSheet.downloadPdf(exam,state.user?.full_name||'Teacher');
+      toast('Answer sheet PDF downloaded');
+    }catch(err){toast(Store.friendlyError(err),'warn');}
+  }
+
+  async function downloadSheetPng(id) {
+    try {
+      const exam=await loadDownloadExam(id);if(!exam)return;
+      if(exam.sheet_layout){
+        const c=window.GradeDockDesigner.draw(exam,exam.sheet_layout,3);
+        const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));
+        if(!blob)throw Error('Could not create the answer sheet image.');
+        const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+        a.download=String(exam.title||'GradeDock').replace(/[^a-z0-9]+/gi,'-').slice(0,70)+'-Answer-Sheet.png';
+        a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      }else window.GradeDockSheet.downloadPng(exam,state.user?.full_name||'Teacher');
+      toast('Answer sheet PNG downloaded');
+    }catch(err){toast(Store.friendlyError(err),'warn');}
   }
 
   async function exportExamKey(id) {
@@ -965,7 +1030,8 @@
       if (!context.cls || !context.exam) {
         throw new Error('Select both a Section / Class and an Exam before scanning. Your photo is saved here; select them and tap Retry this photo.');
       }
-      const {cls, exam}=context;
+      const {cls}=context, exam=await Store.examById(context.exam.id);
+      if(isUnfinishedLayoutCopy(exam)) throw Error('This custom exam layout is not saved. Open Exams → Design Answer Sheet and save the layout before scanning.');
       $('#scanStatusText').textContent = `Reading ${classLabel(cls)} paper: checking answer key and bubbles…`;
       const key = await Store.examKey(exam.id);
       if (!Array.isArray(key) || key.length !== Number(exam.question_count) || key.some(x=>!x)) {
