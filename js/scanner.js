@@ -348,11 +348,11 @@
       return {x:52+u*896,y:52+v*1310};
     },
 
-    extractNameRegion(canvas, H, orientationTransform = 'identity') {
+    extractNameRegion(canvas, H, orientationTransform = 'identity', region = null) {
       // Canonical GradeDock sheet coordinates for the handwritten Name line.
       // We intentionally stop just above the printed underline so OCR sees
       // mostly handwriting instead of a long horizontal rule.
-      const x0 = 118, y0 = 142, x1 = 604, y1 = 190;
+      const {x0=118,y0=142,x1=604,y1=190}=region||{};
       const scale = 3;
       const out = document.createElement('canvas');
       out.width = Math.round((x1 - x0) * scale);
@@ -393,7 +393,7 @@
         return String(r?.data?.text||'').replace(/\s+/g,' ').trim().slice(0,500);
       } catch(e){ console.warn('Identification OCR unavailable',e); return ''; }
     },
-    async readStudentName(canvas, H, orientationTransform = 'identity') {
+    async readStudentName(canvas, H, orientationTransform = 'identity', region = null) {
       if (!window.Tesseract?.createWorker) {
         return { text: '', available: false, reason: 'OCR library unavailable' };
       }
@@ -409,7 +409,7 @@
           });
         }
         const worker = await this._ocrWorkerPromise;
-        const nameCanvas = this.extractNameRegion(canvas, H, orientationTransform);
+        const nameCanvas = this.extractNameRegion(canvas, H, orientationTransform, region);
         const result = await worker.recognize(nameCanvas);
         let text = String(result?.data?.text || '')
           .replace(/[_|]+/g, ' ')
@@ -604,9 +604,10 @@
           frames++;
         };
         // Top name / section lines and direction-box border.
+        if(L.custom&&exam.sheet_layout?.headerPositions&&L.headerLines){for(const l of L.headerLines.slice(0,3)){for(let x=l.x+9;x<l.end-7;x+=25)edge(x,l.y,0,-6);}}else{
         for(let x=125;x<595;x+=25)edge(x,190,0,-8);
         for(let x=692;x<916;x+=25)edge(x,190,0,-8);
-        for(let x=86;x<918;x+=28)edge(x,215,0,-8);
+        for(let x=86;x<918;x+=28)edge(x,215,0,-8);}
         // Both column outlines; different positions for single-column exams.
         const lefts=L.columns===2?[58,526]:[252];
         const widths=L.columns===2?[416,416]:[496];
@@ -820,6 +821,7 @@
         orientationTransform,
         cameraMirrorCorrected: orientationTransform !== 'identity',
         orientationAmbiguous,
+        nameRegion:L.nameRegion||null,
         readingMode: 'numbered-rows',
         layoutUncertain,
         requiresIndividualReview: layoutUncertain || orientationAmbiguous || detected.some(row => row.rowConfidence <= 10),

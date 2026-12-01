@@ -984,7 +984,7 @@
       requestAnimationFrame(()=>scanPreviewPanel()?.scrollIntoView({behavior:'smooth',block:'start'}));
       const activeScan=state.scan;
       // Name OCR is optional and must never erase a successful score.
-      Promise.resolve().then(()=>window.GradeDockScanner.readStudentName(canvas,result.homography,result.orientationTransform)).then(ocr=>{
+      Promise.resolve().then(()=>window.GradeDockScanner.readStudentName(canvas,result.homography,result.orientationTransform,result.nameRegion)).then(ocr=>{
         if(state.scan!==activeScan)return;
         const input=$('#scannedStudentName'),note=$('#nameOcrStatus');
         if(!input||!note)return;
