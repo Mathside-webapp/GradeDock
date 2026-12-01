@@ -726,7 +726,7 @@
   function downloadSheetPng(id) {
     const exam = state.exams.find(x => x.id === id);
     if (!exam) return;
-    if(exam.sheet_layout){ const c=window.GradeDockDesigner.draw(exam,exam.sheet_layout,3);c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='GradeDock-'+exam.sheet_layout.formId+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}); }else window.GradeDockSheet.downloadPng(exam, state.user?.full_name || 'Teacher');
+    if(exam.sheet_layout){ const c=window.GradeDockDesigner.draw(exam,exam.sheet_layout,3);c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=String(exam.title||'GradeDock').replace(/[^a-z0-9]+/gi,'-').slice(0,70)+'-Answer-Sheet.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}); }else window.GradeDockSheet.downloadPng(exam, state.user?.full_name || 'Teacher');
     toast('Answer sheet PNG downloaded');
   }
 
