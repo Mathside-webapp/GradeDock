@@ -635,11 +635,8 @@
       const orientationCandidates=['identity','rotate90','rotate180','rotate270',
         'mirror0','mirror90','mirror180','mirror270']
         .map(orientationScore).sort((a,b)=>b.score-a.score);
-      if(L.custom){
-        const check=(transform)=>L.codeRegions.some(region=>{let bits='';for(let i=0;i<L.codeBits.length;i++){let dark=0;for(const fx of [.25,.5,.75])for(const fy of [.25,.5,.75]){const t=this.transformCanonicalPoint(region.x+i*region.pitch+region.w*fx,region.y+region.h*fy,transform);const p=this.map(H,t.x,t.y);if(grayAtSource(p.x,p.y,rawPix)<pagePaper*.60)dark++;}bits+=dark>=5?'1':'0';}return bits===L.codeBits;});
-        const match=orientationCandidates.find(c=>check(c.transform));if(!match)throw new Error('Form code does not match this saved layout or is unreadable. Select the correct exam and photograph the entire printed sheet.');
-        orientationCandidates.splice(orientationCandidates.indexOf(match),1);orientationCandidates.unshift({...match,score:2});
-      }
+      // The teacher-selected exam supplies the exact geometry. The printed form
+      // identifier is informational only; a faint or absent code must not block scanning.
       const winner=orientationCandidates[0],runnerUp=orientationCandidates[1];
       // Do not reject a photograph because fine print is blurry. When the
       // structural score is inconclusive the sheet may be blurred, too small,
