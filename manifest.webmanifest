@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "GradeDock \u2014 Phone Camera Test",
-  "short_name": "GD Camera Test",
+  "name": "GradeDock \u2014 Answer Sheet Scanner",
+  "short_name": "GradeDock",
   "description": "Scan OMR answer sheets, organize classes and exams, and export results.",
   "start_url": "./",
   "scope": "./",

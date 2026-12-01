@@ -2,13 +2,13 @@
    Cache only static app files; never intercept Supabase/API or third-party requests.
    Navigation is network-first, with an informational offline fallback.
 */
-const CACHE_NAME = 'gradedock-phone-test-shell-manual-1';
-const CACHE_PREFIX = 'gradedock-phone-test-shell-';
+const CACHE_NAME = 'gradedock-shell-v3-results-1';
+const CACHE_PREFIX = 'gradedock-shell-';
 const SHELL = [
   './offline.html', './manifest.webmanifest', './assets/favicon-32.png',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
-  './icons/maskable-512.png', './css/styles.css?v=manual-1', './css/pwa.css?v=1',
-  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/local-test-store.js?v=manual-1', './js/sheet.js?v=designer-2', './js/excel.js?v=id-1', './js/scanner.js?v=designer-2', './js/app.js?v=manual-1', './js/designer.js?v=designer-3', './css/designer.css?v=designer-3', './css/exam-wizard.css?v=wizard-1'
+  './icons/maskable-512.png', './css/styles.css?v=3.35', './css/pwa.css?v=1',
+  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=3.27', './js/scanner.js?v=3.35', './js/app.js?v=results-1', './js/camera-fullview.js?v=3.35'
 ];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

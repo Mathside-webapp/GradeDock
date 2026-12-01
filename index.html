@@ -10,14 +10,12 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="GradeDock" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>GradeDock Phone Camera Test — Scan. Grade. Understand.</title>
+  <title>GradeDock — Scan. Grade. Understand.</title>
   <link rel="icon" href="assets/favicon-32.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="css/styles.css?v=manual-1" />
+  <link rel="stylesheet" href="css/styles.css?v=3.35" />
   <link rel="stylesheet" href="css/pwa.css?v=1" />
-<link rel="stylesheet" href="css/designer.css?v=designer-3">
-<link rel="stylesheet" href="css/exam-wizard.css?v=wizard-1">
 </head>
 <body>
   <div id="toastHost" class="toast-host"></div>
@@ -84,7 +82,7 @@
     <main class="main-shell">
       <header class="topbar">
         <button id="menuBtn" class="icon-btn menu-btn">☰</button>
-        <div><h1 id="pageTitle">Dashboard</h1><p id="pageSubtitle">Overview of your classes and assessments</p></div><span class="gd-phone-test-badge">CAMERA TEST · LOCAL ONLY</span>
+        <div><h1 id="pageTitle">Dashboard</h1><p id="pageSubtitle">Overview of your classes and assessments</p></div>
       </header>
 
       <section id="page-dashboard" class="page active">
@@ -117,9 +115,10 @@
             <div class="scan-context-note">Results from this scan will be filed under the selected section.</div>
             <div class="scan-mode-tabs"><button id="cameraTab" class="scan-tab active">📷 Use camera</button><button id="uploadTab" class="scan-tab">🖼 Upload image</button></div>
             <div id="cameraMode" class="scan-mode active">
+              <div class="camera-fullview-head"><strong>Camera scanner</strong><button id="closeFullViewBtn" type="button" class="btn btn-soft" aria-label="Exit full camera view">✕ Close</button></div>
               <div class="camera-stage">
                 <video id="cameraVideo" playsinline autoplay muted></video>
-                <div class="camera-placeholder" id="cameraPlaceholder"><span>📷</span><strong>Camera is off</strong><small>Select a section and exam, then start the camera.</small></div>
+                <div class="camera-placeholder" id="cameraPlaceholder"><span>📷</span><strong>Camera is off</strong><small>Select a section and exam, then start the camera. Use Full view for a larger preview.</small></div>
                 <div id="cameraScanAssist" class="camera-scan-assist hidden" role="status" aria-live="polite">
                   <span class="camera-scan-assist-label">NOT READY</span>
                   <strong id="cameraScanAssistTitle">Position the answer sheet</strong>
@@ -127,7 +126,7 @@
                   <span class="camera-scan-assist-icon" id="cameraScanAssistIcon" aria-hidden="true">!</span>
                 </div>
               </div>
-              <div class="camera-actions"><button id="startCameraBtn" class="btn btn-soft">Start camera</button><button id="cameraOrientationBtn" class="btn btn-soft" type="button" aria-pressed="false">↔ Landscape</button><button id="captureBtn" class="btn btn-primary" disabled>📸 Capture & check</button></div>
+              <div class="camera-actions"><button id="startCameraBtn" class="btn btn-soft">Start camera</button><button id="switchCameraBtn" class="btn btn-soft">Switch camera</button><button id="cameraOrientationBtn" class="btn btn-soft" type="button" aria-pressed="false">↔ Landscape</button><button id="cameraFullViewBtn" class="btn btn-soft" type="button" aria-pressed="false">⛶ Full view</button><button id="captureBtn" class="btn btn-primary" disabled>📸 Capture & check</button></div>
               <div class="camera-fallback"><span id="cameraHelpText">If live camera is blocked, you can take a photo using your device camera instead.</span><label class="btn btn-soft btn-compact" for="cameraFallbackFile">Take photo instead</label><input id="cameraFallbackFile" type="file" accept="image/*" capture="environment" hidden /></div>
             </div>
             <div id="uploadMode" class="scan-mode">
@@ -207,19 +206,19 @@
     </div>
   </dialog>
 
-  
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.95.0/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-  <!-- Isolated phone test: no production database connection. -->
-  <script src="js/sheet.js?v=designer-2"></script>
-  <script src="js/excel.js?v=id-1"></script>
-  <script src="js/scanner.js?v=designer-2"></script>
-  <script src="js/local-test-store.js?v=manual-1"></script>
+  <script src="js/config.js"></script>
+  <script src="js/sheet.js"></script>
+  <script src="js/excel.js"></script>
+  <script src="js/scanner.js?v=3.35"></script>
+  <script src="js/store.js?v=3.27"></script>
   <script src="js/roster-import.js?v=4"></script>
   <script src="js/item-analysis.js?v=1"></script>
-  <script src="js/designer.js?v=designer-3"></script>
-  <script src="js/app.js?v=manual-1"></script>
+  <script src="js/app.js?v=results-1"></script>
+  <script src="js/camera-fullview.js?v=3.35"></script>
   <script src="js/ui-extras.js?v=2"></script>
   <script src="js/pwa.js?v=1"></script>
 </body>
