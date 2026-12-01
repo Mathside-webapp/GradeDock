@@ -133,7 +133,7 @@
     $('#userAvatar').textContent = (u.full_name || 'T')[0].toUpperCase();
     $('#welcomeTitle').textContent = `Good day, ${(u.full_name || 'Teacher').split(' ')[0]}.`;
     const modeBadge = $('#modeBadge');
-    if (modeBadge) modeBadge.textContent = 'Supabase connected';
+    if (modeBadge) modeBadge.textContent = 'Phone camera test · local only';
     renderDashboard();
     renderClasses();
     renderExams();
@@ -201,9 +201,10 @@
     return `
       <div class="exam-row">
         <div class="exam-icon">${exam.question_count}</div>
-        <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • A–${String.fromCharCode(64 + Number(exam.choice_count || 4))} • ${count} scan${count === 1 ? '' : 's'}</small></div>
+        <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)} • ${count} scan${count === 1 ? '' : 's'}</small></div>
         ${compact ? '' : '<span class="muted">Answer sheet available anytime</span>'}
         <div class="row-actions exam-actions">
+          <button class="mini-action" data-design-sheet="${exam.id}">✎ Design Answer Sheet</button>
           <button class="mini-action sheet-download-action" data-sheet-pdf="${exam.id}" title="Download scanner-ready answer sheet as PDF">${pdfLabel}</button>
           <button class="mini-action" data-sheet-png="${exam.id}" title="Download scanner-ready answer sheet as PNG image">${pngLabel}</button>
           <button class="mini-action" data-manage-key="${exam.id}" title="Enter, import, or replace the answer key">${keyLabel}</button>
@@ -214,6 +215,7 @@
   }
 
   function bindExamRowActions() {
+    $$('[data-design-sheet]').forEach(b => b.onclick = () => openDesigner(b.dataset.designSheet));
     $$('[data-sheet-pdf]').forEach(b => b.onclick = () => downloadSheetPdf(b.dataset.sheetPdf));
     $$('[data-sheet-png]').forEach(b => b.onclick = () => downloadSheetPng(b.dataset.sheetPng));
     $$('[data-manage-key]').forEach(b => b.onclick = () => manageExamKey(b.dataset.manageKey));
@@ -226,6 +228,14 @@
     });
   }
 
+  function openDesigner(id,draft) {
+    const exam=state.exams.find(e=>e.id===id);if(!exam)return;
+    window.GradeDockDesigner.open(exam,{
+      draft,
+      save:async design=>{if(state.results.some(r=>r.exam_id===id)) throw Error('This exam has saved results. Create a new exam before changing its printed layout.');await Store.updateExam(id,{sheet_layout:design});await refresh();toast('Layout saved and locked. Download the new sheet from Exams.');},
+      copy:async design=>{const key=await Store.examKey(id);const e=await Store.createExam({title:exam.title+' (new layout)',question_count:exam.question_count,choice_count:exam.choice_count,tf_items:exam.tf_items||[],id_items:exam.id_items||[]},key);await refresh();setTimeout(()=>openDesigner(e.id,design),0);},close:()=>{}
+    });
+  }
   function renderExams() {
     const q = ($('#examSearch')?.value || '').toLowerCase();
     $('#examList').innerHTML = state.exams
@@ -343,24 +353,25 @@
       <div class="result-editor-loading">Loading saved answers…</div>`);
 
     try {
-      const saved = await Store.resultAnswers(resultId);
+      const saved = await Store.resultAnswers(resultId, true);
       if (!saved.length) throw new Error('No saved answer details were found for this result.');
       const answers = saved.map(a => ({
         question_number: Number(a.question_number),
         student_answer: a.student_answer || '',
         correct_answer: a.correct_answer || '',
         is_correct: Boolean(a.is_correct),
-        status: a.status || 'ok'
+        status: a.status || 'ok',
+        crop: a.crop || ''
       }));
 
       const answerRows = () => answers.map(a => {
-        const options = ['', ...Array.from({ length: choiceCount }, (_, i) => String.fromCharCode(65 + i))]
+        const options = ['', ...window.GradeDockSheet.choicesFor(exam, a.question_number)]
           .map(v => `<option value="${v}" ${v === a.student_answer ? 'selected' : ''}>${v || 'Blank'}</option>`).join('');
-        return `<div class="saved-answer-row ${a.is_correct ? 'is-correct' : 'is-wrong'}">
+        return `<div class="saved-answer-row ${window.GradeDockSheet.isIdentification(exam,a.question_number) ? 'identification-saved-row' : ''} ${a.is_correct ? 'is-correct' : 'is-wrong'}">
           <b>${a.question_number}</b>
-          <select data-saved-answer="${a.question_number}">${options}</select>
+          ${window.GradeDockSheet.isIdentification(exam,a.question_number) ? `<div class="gd-saved-id">${a.crop?`<button type="button" class="gd-id-image" data-saved-zoom="${a.question_number}"><img src="${esc(a.crop)}" alt="Saved handwriting for item ${a.question_number}"><span>Tap to enlarge</span></button>`:'<small>Saved crop unavailable. Use the original paper.</small>'}<input type="text" maxlength="500" data-saved-answer="${a.question_number}" placeholder="Optional transcription" value="${esc(a.student_answer)}"><div class="gd-id-buttons"><button type="button" data-saved-grade="${a.question_number}" data-grade="correct" aria-pressed="${a.is_correct}">✓ Correct</button><button type="button" data-saved-grade="${a.question_number}" data-grade="incorrect" aria-pressed="${!a.is_correct}">✕ Incorrect</button></div></div>` : `<select data-saved-answer="${a.question_number}">${options}</select>`}
           <span>Key: <strong>${esc(a.correct_answer || '—')}</strong></span>
-          <em data-saved-status="${a.question_number}">${a.student_answer ? (a.is_correct ? 'Correct' : 'Incorrect') : 'Blank'}</em>
+          <em data-saved-status="${a.question_number}">${window.GradeDockSheet.isIdentification(exam,a.question_number) ? (a.is_correct?'Correct':'Incorrect') : (a.student_answer ? (a.is_correct ? 'Correct' : 'Incorrect') : 'Blank')}</em>
         </div>`;
       }).join('');
 
@@ -382,12 +393,25 @@
         $('#savedResultPct').textContent = `${pct}%`;
       };
 
+      const savedManualGrade=(number,correct)=>{
+        const a=answers.find(x=>x.question_number===number);if(!a)return;
+        a.is_correct=Boolean(correct);a.status='ok';
+        const btn=$(`[data-saved-grade="${number}"]`),row=btn?.closest('.saved-answer-row');if(!row)return;
+        row.classList.toggle('is-correct',a.is_correct);row.classList.toggle('is-wrong',!a.is_correct);
+        row.querySelector('[data-grade="correct"]').setAttribute('aria-pressed',String(a.is_correct));
+        row.querySelector('[data-grade="incorrect"]').setAttribute('aria-pressed',String(!a.is_correct));
+        row.querySelector('[data-saved-status]').textContent=a.is_correct?'Correct':'Incorrect';recalc();
+      };
+      $$('[data-saved-grade]').forEach(btn=>btn.onclick=()=>savedManualGrade(Number(btn.dataset.savedGrade),btn.dataset.grade==='correct'));
+      // Use an independent native dialog here, so unsaved edits in the result editor survive zoom.
+      $$('[data-saved-zoom]').forEach(btn=>btn.onclick=()=>{const a=answers.find(x=>x.question_number===Number(btn.dataset.savedZoom));if(a?.crop){const d=document.createElement('dialog');d.className='gd-id-native-zoom';d.innerHTML=`<div class="gd-id-zoom-body"><button class="btn btn-soft" type="button">Close</button><img src="${esc(a.crop)}" alt="Enlarged handwriting"></div>`;document.body.append(d);d.querySelector('button').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();}});
       $$('[data-saved-answer]').forEach(sel => sel.onchange = () => {
         const answer = answers.find(a => a.question_number === Number(sel.dataset.savedAnswer));
         if (!answer) return;
         answer.student_answer = sel.value;
+        if(window.GradeDockSheet.isIdentification(exam,answer.question_number))return; // text never changes a teacher's grade
         answer.status = sel.value ? 'ok' : 'blank';
-        answer.is_correct = Boolean(sel.value) && sel.value === answer.correct_answer;
+        answer.is_correct = window.GradeDockSheet.matchesAnswer(sel.value,answer.correct_answer,window.GradeDockSheet.isIdentification(exam,answer.question_number));
         const row = sel.closest('.saved-answer-row');
         row.classList.toggle('is-correct', answer.is_correct);
         row.classList.toggle('is-wrong', !answer.is_correct);
@@ -469,7 +493,7 @@
     $('#profileName').value = state.user?.full_name || '';
     $('#profileSchool').value = state.user?.school_name || '';
     $('#storeScansToggle').checked = localStorage.getItem('gradedock_store_scans') === '1';
-    $('#connectionCard').innerHTML = `<div class="connection live"><strong>Supabase connected</strong><p>Authentication and teacher-owned classes, exams, answer keys, and results are using your configured Supabase project.</p></div>`;
+    $('#connectionCard').innerHTML = `<div class="connection live"><strong>Phone camera test</strong><p>Test results, cropped identification answers and sheet designs stay on this device. No Supabase connection is made. Delete test results when finished.</p></div>`;
   }
 
   function newClass() {
@@ -629,114 +653,39 @@
   }
 
   function newExam() {
-    modal(`
-      <div class="modal-head"><div><h3>Create exam</h3><p>Create the exam now to get its answer sheet. The answer key is optional and can be imported later.</p></div><button class="icon-btn" data-close-modal>✕</button></div>
-      <form id="examForm" class="form-stack">
-        <label>Exam title<input id="examTitleInput" name="title" required placeholder="Quarter 1 Mathematics"></label>
-        <div class="form-grid two compact-grid">
-          <label>Number of items<input id="qCount" name="question_count" type="number" min="5" max="50" value="40" required></label>
-          <label>Choices<select id="choiceCount" name="choice_count"><option value="4">A–D</option><option value="5">A–E</option></select></label>
-        </div>
-        <div class="excel-key-box">
-          <div><strong>Excel answer-key workflow</strong><small>Download the template, choose the item count inside Excel, fill the active yellow answer rows, then import it. GradeDock will use the item count stored in the workbook.</small></div>
-          <div class="excel-key-actions"><button type="button" id="downloadKeyTemplate" class="btn btn-soft">⇩ Download Excel template</button><button type="button" id="importKeyBtn" class="btn btn-soft">⇧ Import completed Excel</button><input id="keyWorkbookInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></div>
-        </div>
-        <div><div class="key-head"><strong>Answer key <span class="muted">(optional for now)</span></strong><span id="keyImportStatus" class="muted">Leave it blank if you only need the answer sheet first.</span></div><div id="keyGrid" class="key-grid"></div></div>
-        <div class="modal-actions"><button type="button" class="btn btn-soft" data-close-modal>Cancel</button><button class="btn btn-primary">Create exam</button></div>
-      </form>`);
-
-    const examDraft = () => ({
-      title: $('#examTitleInput').value.trim() || 'Untitled Exam',
-      question_count: Number($('#qCount').value || 40),
-      choice_count: Number($('#choiceCount').value || 4)
-    });
-
-    const draftKey = () => Array.from({ length: Number($('#qCount').value || 0) }, (_, i) =>
-      document.querySelector(`[data-key-radio="${i}"]:checked`)?.value || ''
-    );
-
-    const draw = (keep = []) => {
-      const n = Number($('#qCount').value);
-      const c = Number($('#choiceCount').value);
-      $('#keyGrid').innerHTML = Array.from({ length: n }, (_, i) => `
-        <div class="radio-key-row">
-          <span class="radio-key-number">${i + 1}</span>
-          <div class="key-radio-options" role="radiogroup" aria-label="Correct answer for item ${i + 1}">
-            ${Array.from({ length: c }, (_, j) => {
-              const v = String.fromCharCode(65 + j);
-              return `<label class="key-radio-choice"><input type="radio" name="create-key-${i}" data-key-radio="${i}" value="${v}" ${keep[i] === v ? 'checked' : ''}><span>${v}</span></label>`;
-            }).join('')}
-          </div>
-          <button type="button" class="key-clear-btn" data-clear-create-key="${i}" title="Clear item ${i + 1}">Clear</button>
-        </div>
-      `).join('');
-      $$('[data-clear-create-key]').forEach(btn => btn.onclick = () => {
-        const checked = document.querySelector(`[data-key-radio="${btn.dataset.clearCreateKey}"]:checked`);
-        if (checked) checked.checked = false;
-      });
-    };
-
-    draw();
-    $('#qCount').oninput = () => draw(draftKey());
-    $('#choiceCount').onchange = () => draw(draftKey());
-
-    $('#downloadKeyTemplate').onclick = async () => {
-      try {
-        await window.GradeDockExcel.downloadTemplate(examDraft(), [], state.user?.full_name || 'Teacher');
-        toast('Excel answer-key template downloaded');
-      } catch (err) { toast(err.message, 'warn'); }
-    };
-
-    $('#importKeyBtn').onclick = () => $('#keyWorkbookInput').click();
-    $('#keyWorkbookInput').onchange = async e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        const imported = await window.GradeDockExcel.importTemplate(file);
-        $('#qCount').value = imported.questionCount;
-        $('#choiceCount').value = String(imported.choiceCount);
-        if (imported.title && !$('#examTitleInput').value.trim()) $('#examTitleInput').value = imported.title;
-        draw(imported.answers);
-        $('#keyImportStatus').textContent = `Imported ${imported.answers.length} answers • ${imported.questionCount} items • A–${String.fromCharCode(64 + imported.choiceCount)} • ${file.name}`;
-        toast(`Answer key imported: ${imported.questionCount} items detected`);
-      } catch (err) { toast(err.message, 'warn'); }
-      e.target.value = '';
-    };
-
-    $('#examForm').onsubmit = async e => {
-      e.preventDefault();
-      const submitBtn = e.submitter || e.target.querySelector('button[type="submit"]');
-      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Creating...'; }
-      try {
-        const payload = Object.fromEntries(new FormData(e.target));
-        delete payload.class_id;
-        payload.question_count = Number(payload.question_count);
-        payload.choice_count = Number(payload.choice_count);
-        const key = draftKey();
-        const hasCompleteKey = key.length === payload.question_count && key.every(Boolean);
-        const hasPartialKey = key.some(Boolean) && !hasCompleteKey;
-        processModal('Creating exam…', `Saving ${payload.title || 'your exam'} and preparing its answer-sheet tools.`);
-        const createdExam = await Store.createExam(payload, hasCompleteKey ? key : []);
-        await refresh();
-        showExamCreatedActions(createdExam, hasCompleteKey);
-        if (hasPartialKey) toast('Exam created. The incomplete key was not saved; add it later.', 'warn');
-      } catch (err) {
-        const message = err?.message || (Store.friendlyError ? Store.friendlyError(err) : 'Could not create the exam.');
-        if (err?.createdExam) {
-          // Exam insert committed even though the separate key insert failed.
-          // Reflect that partial success and retain access to the answer-sheet tools.
-          try { await refresh(); } catch (reloadErr) {
-            if (!state.exams.some(x => x.id === err.createdExam.id)) state.exams.unshift(err.createdExam);
-            renderExams();
-          }
-          showExamCreatedActions(err.createdExam, false, message);
-        } else {
-          closeModal();
-          toast(Store.friendlyError ? Store.friendlyError(err) : message, 'warn');
-          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Create exam'; }
-        }
-      }
-    };
+    const D=window.GradeDockDesigner, S=window.GradeDockSheet;
+    const labels={mc:'Multiple Choice',tf:'True or False',id:'Identification'};
+    const roman=['I','II','III'];
+    let sections=[{type:'mc',count:40}], title='', choiceCount=4, step=1, key=[], active=0, keyMode='manual', layoutMode='auto', custom=null, busy=false, notice='';
+    const total=()=>sections.reduce((n,s)=>n+Number(s.count||0),0);
+    const ranges=()=>{let n=0;return sections.map(s=>{const start=n+1;n+=Number(s.count)||0;return {...s,start,end:n}})};
+    const payload=()=>({title:title.trim(),question_count:total(),choice_count:choiceCount,tf_items:ranges().filter(s=>s.type==='tf').flatMap(s=>Array.from({length:s.count},(_,i)=>s.start+i)),id_items:ranges().filter(s=>s.type==='id').flatMap(s=>Array.from({length:s.count},(_,i)=>s.start+i))});
+    const valid=()=>title.trim()&&sections.every(s=>Number.isInteger(s.count)&&s.count>0)&&total()>=5&&total()<=50;
+    const resetStructure=()=>{key=[];custom=null;notice='';};
+    const keyCount=()=>key.filter(v=>String(v||'').trim()).length;
+    const automatic=()=>D.auto(D.defaults(payload()),payload());
+    const error=msg=>{const node=$('#wizError');if(node)node.textContent=msg;};
+    const saveInput=()=>{const el=$('#wizTitle');if(el)title=el.value;};
+    function render(){
+      const p=payload(), rs=ranges(), multiple=sections.length>1;
+      const part=(s,i)=>multiple?`Part ${roman[i]} · ${labels[s.type]}`:labels[s.type];
+      const group=rs[active]||rs[0];
+      const filled=keyCount();
+      let content='';
+      if(step===1){content=`<div class="wiz-intro"><h4>Exam setup</h4><p>Choose the question types and how many items each contains.</p></div><label class="wiz-label">Exam title<input id="wizTitle" maxlength="150" value="${esc(title)}" placeholder="e.g. Second Term Examination" autocomplete="off"></label><div class="wiz-section-title"><strong>Exam structure</strong><span>${sections.length} ${multiple?'sections':'section'}</span></div><div class="wiz-sections">${rs.map((s,i)=>`<section class="wiz-section">${multiple?`<div class="wiz-section-head"><strong>Part ${roman[i]}</strong><div><button type="button" data-wiz-move="${i}" data-dir="-1" ${i===0?'disabled':''} aria-label="Move section up">↑</button><button type="button" data-wiz-move="${i}" data-dir="1" ${i===sections.length-1?'disabled':''} aria-label="Move section down">↓</button><button type="button" data-wiz-remove="${i}" aria-label="Remove section">✕</button></div></div>`:''}<div class="wiz-section-fields"><label>Question type<select data-wiz-type="${i}">${Object.entries(labels).map(([t,l])=>`<option value="${t}" ${s.type===t?'selected':''} ${sections.some((x,j)=>j!==i&&x.type===t)?'disabled':''}>${l}</option>`).join('')}</select></label><label>Items<input type="number" min="1" max="50" step="1" data-wiz-count="${i}" value="${s.count||''}"></label></div>${s.type==='mc'?`<label class="wiz-choice-label">Answer choices <span class="wiz-choice-buttons"><button type="button" data-wiz-choices="4" class="${choiceCount===4?'selected':''}">A–D</button><button type="button" data-wiz-choices="5" class="${choiceCount===5?'selected':''}">A–E</button></span></label>`:''}${multiple?`<small class="wiz-range" data-wiz-range="${i}">Items ${s.start}–${s.end}</small>`:''}</section>`).join('')}</div><button id="wizAdd" class="wiz-add" ${sections.length===3?'disabled':''}>＋ Add question type</button><div class="wiz-total"><span>Total items <small>5–50 items per exam</small></span><strong id="wizTotal">${total()}</strong></div>`;}
+      if(step===2){content=`<div class="wiz-intro"><h4>Answer key</h4><p>Enter the answers now or skip this step and add them later.</p></div><div class="wiz-switch"><button data-wiz-mode="manual" class="${keyMode==='manual'?'selected':''}">Manual entry</button><button data-wiz-mode="excel" class="${keyMode==='excel'?'selected':''}">Import Excel</button></div>${keyMode==='manual'?`${multiple?`<div class="wiz-tabs">${rs.map((s,i)=>`<button data-wiz-tab="${i}" class="${active===i?'selected':''}">${esc(labels[s.type])}<small>${Array.from({length:s.count},(_,j)=>s.start+j).filter(n=>key[n-1]).length}/${s.count}</small></button>`).join('')}</div>`:''}<div class="wiz-section-title"><strong>${part(group,active)}</strong><span>Items ${group.start}–${group.end}</span></div>${group.type==='id'?'<p class="wiz-hint">Use | between alternative acceptable answers.</p>':''}<div class="wiz-key-grid ${group.type==='id'?'written':''}">${Array.from({length:group.count},(_,j)=>{const n=group.start+j;return `<div class="wiz-key-row"><b>${n}</b>${group.type==='id'?`<input data-wiz-text="${n}" maxlength="500" value="${esc(key[n-1]||'')}" placeholder="Correct answer | alternative" aria-label="Answer ${n}">`:`<div class="wiz-bubbles">${S.choicesFor(p,n).map(v=>`<button data-wiz-key="${n}" data-value="${v}" class="${key[n-1]===v?'selected':''}" aria-pressed="${key[n-1]===v}">${v}</button>`).join('')}</div>`}<button class="wiz-clear" data-wiz-clear="${n}">Clear</button></div>`}).join('')}</div>`:`<div class="wiz-excel"><div class="wiz-excel-icon">XLSX</div><h4>Excel answer key</h4><p>Download the template for this exam, fill in the correct answers, and import the completed workbook.</p><button id="wizDownload" class="btn btn-soft">↓ Download template</button><button id="wizImport" class="btn btn-primary">↑ Import completed Excel</button><input id="wizFile" type="file" accept=".xlsx" hidden><small>${esc(notice||'The imported file must match the exam structure.')}</small></div>`}<div class="wiz-progress"><span id="wizKeyProgress">${filled}/${total()} answers completed</span><progress id="wizProgress" max="${total()}" value="${filled}"></progress></div>`;}
+      if(step===3){let design=layoutMode==='custom'&&custom?custom:automatic();let issues=D.validate(design,p);content=`<div class="wiz-intro"><h4>Answer sheet</h4><p>Use the automatic layout or customize the printable sheet.</p></div><div class="wiz-layout-options"><button data-wiz-layout="auto" class="wiz-layout-option ${layoutMode==='auto'?'selected':''}"><span class="wiz-layout-icon">▦</span><strong>Automatic</strong><small>GradeDock arranges the answer regions.</small></button><button data-wiz-layout="custom" class="wiz-layout-option ${layoutMode==='custom'?'selected':''}"><span class="wiz-layout-icon">✎</span><strong>Custom design</strong><small>Resize and arrange answer regions.</small></button></div><div class="wiz-review"><div class="wiz-preview" id="wizPreview"></div><div class="wiz-summary"><h4>Exam summary</h4><strong>${esc(title)}</strong>${rs.map((s,i)=>`<div><span>${part(s,i)}</span><b>${s.count}</b></div>`).join('')}<div class="wiz-summary-total"><span>Total items</span><b>${total()}</b></div><p>${filled===total()?'Complete answer key':'Answer key: '+filled+'/'+total()+' completed'}</p>${layoutMode==='custom'?`<button id="wizDesign" class="btn btn-soft btn-block">${custom?'Edit custom design':'Open Answer Sheet Designer'}</button>`:''}<small class="${issues.length?'wiz-warning':'wiz-good'}">${issues.length?'Layout needs adjustment. Use Custom design.':'✓ Layout geometry valid · A4 portrait'}</small></div></div>`;}
+      modal(`<div class="wiz-head"><div><span>GRADEDOCK / EXAMS</span><h3>Create Exam</h3></div><button class="icon-btn" data-close-modal aria-label="Close create exam">✕</button></div><nav class="wiz-steps" aria-label="Exam creation steps">${['Setup','Answer key','Answer sheet'].map((l,i)=>`<div class="${step===i+1?'current':step>i+1?'done':''}" ${step===i+1?'aria-current="step"':''}><i>${step>i+1?'✓':i+1}</i><span>${l}</span></div>`).join('<hr>')}</nav><div class="wiz-body">${content}<p id="wizError" role="alert" class="wiz-error"></p></div><footer class="wiz-footer"><span>Step ${step} of 3</span><div>${step===1?'<button class="btn btn-soft" data-close-modal>Cancel</button>':'<button id="wizBack" class="btn btn-soft">Back</button>'}${step===2?'<button id="wizSkip" class="btn btn-soft">Skip for now</button>':''}<button id="wizNext" class="btn btn-primary">${step===3?'Create Exam':'Next →'}</button></div></footer>`);
+      const card=$('#modalHost .modal-card');card.classList.add('wiz-card');card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-label','Create Exam');
+      const bind=(q,fn)=>{const el=$(q);if(el)el.onclick=fn;};
+      function updateCount(){const n=total();$('#wizTotal').textContent=n;$('#wizTotal').classList.toggle('wiz-warning',n<5||n>50);ranges().forEach((s,i)=>{const el=$(`[data-wiz-range="${i}"]`);if(el)el.textContent=`Items ${s.start}–${s.end}`;});}
+      if(step===1){$('#wizTitle').oninput=e=>title=e.target.value;$$('[data-wiz-count]').forEach(el=>el.oninput=()=>{sections[+el.dataset.wizCount].count=el.value===''?0:Math.max(0,Math.min(50,Math.floor(Number(el.value)||0)));resetStructure();updateCount()});$$('[data-wiz-type]').forEach(el=>el.onchange=()=>{sections[+el.dataset.wizType].type=el.value;resetStructure();render()});$$('[data-wiz-choices]').forEach(el=>el.onclick=()=>{choiceCount=+el.dataset.wizChoices;resetStructure();render()});$$('[data-wiz-move]').forEach(el=>el.onclick=()=>{const i=+el.dataset.wizMove,j=i+Number(el.dataset.dir);if(j>=0&&j<sections.length){[sections[i],sections[j]]=[sections[j],sections[i]];resetStructure();render()}});$$('[data-wiz-remove]').forEach(el=>el.onclick=()=>{sections.splice(+el.dataset.wizRemove,1);resetStructure();render()});bind('#wizAdd',()=>{const type=['tf','id','mc'].find(t=>!sections.some(s=>s.type===t));if(type){sections.push({type,count:Math.max(1,Math.min(10,50-total()))});resetStructure();render()}});}
+      const updateProgress=()=>{const c=keyCount();$('#wizKeyProgress').textContent=`${c}/${total()} answers completed`;$('#wizProgress').value=c;ranges().forEach((r,i)=>{const t=$(`[data-wiz-tab="${i}"] small`);if(t)t.textContent=`${Array.from({length:r.count},(_,j)=>r.start+j).filter(n=>key[n-1]).length}/${r.count}`});};const updateRow=n=>{const el=$(`[data-wiz-clear="${n}"]`);if(!el)return;el.closest('.wiz-key-row').querySelectorAll('[data-wiz-key]').forEach(b=>{const selected=b.dataset.value===key[n-1];b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))});const input=$(`[data-wiz-text="${n}"]`);if(input&&input.value!==key[n-1])input.value=key[n-1]||'';updateProgress();};
+      if(step===2){$$('[data-wiz-mode]').forEach(el=>el.onclick=()=>{keyMode=el.dataset.wizMode;render()});$$('[data-wiz-tab]').forEach(el=>el.onclick=()=>{active=+el.dataset.wizTab;render()});$$('[data-wiz-key]').forEach(el=>el.onclick=()=>{key[+el.dataset.wizKey-1]=el.dataset.value;updateRow(+el.dataset.wizKey)});$$('[data-wiz-clear]').forEach(el=>el.onclick=()=>{key[+el.dataset.wizClear-1]='';updateRow(+el.dataset.wizClear)});$$('[data-wiz-text]').forEach(el=>el.oninput=()=>{key[+el.dataset.wizText-1]=el.value.trim();updateProgress()});bind('#wizDownload',async()=>{try{await window.GradeDockExcel.downloadTemplate(p,keyCount()===total()?key:[],state.user?.full_name||'Teacher');}catch(e){error(e.message)}});bind('#wizImport',()=>$('#wizFile').click());if($('#wizFile'))$('#wizFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const x=await window.GradeDockExcel.importTemplate(file);if(x.questionCount!==p.question_count||x.choiceCount!==p.choice_count||S.formatTfItems(x.tfItems)!==S.formatTfItems(p.tf_items)||S.formatTfItems(x.idItems)!==S.formatTfItems(p.id_items))throw Error('The workbook does not match this exam. Download a fresh template or change the setup first.');key=x.answers;notice=`Imported ${x.answers.length} answers from ${file.name}`;render()}catch(err){error(err.message)}};bind('#wizSkip',()=>{if(keyCount()&&keyCount()!==total()&&!confirm('Skip the incomplete key? You can enter it after creating the exam.'))return;if(keyCount()!==total())key=[];else if(key.some((v,i)=>p.id_items.includes(i+1)&&v&&v.split('|').some(a=>!a.trim()))){error('Remove empty alternative answers before continuing.');return;}step=3;render()});}
+      if(step===3){$$('[data-wiz-layout]').forEach(el=>el.onclick=()=>{layoutMode=el.dataset.wizLayout;render()});const design=layoutMode==='custom'&&custom?custom:automatic();const canvas=D.draw(p,design,0.7);canvas.setAttribute('aria-label','Answer sheet preview');$('#wizPreview').append(canvas);bind('#wizDesign',()=>{D.open({...p,id:'draft'},{draft:custom||automatic(),save:async d=>{custom=d;layoutMode='custom';},copy:async()=>{},close:()=>render()})});}
+      bind('#wizBack',()=>{step--;render()});bind('#wizNext',async()=>{if(busy)return;if(step===1){saveInput();if(!valid()){error('Enter an exam title and valid item counts totaling 5–50.');return;}step=2;active=0;render();return;}if(step===2){if(key.some((v,i)=>p.id_items.includes(i+1)&&v&&v.split('|').some(a=>!a.trim()))){error('Remove empty alternative answers.');return;}if(keyCount()&&keyCount()!==total()){error('Complete every answer, or choose Skip for now to add the key later.');return;}step=3;render();return;}const design=layoutMode==='custom'&&custom?custom:automatic();if(layoutMode==='custom'&&!custom){error('Open the designer and save your custom layout first.');return;}const issues=D.validate(design,p);if(issues.length){error(issues[0]);return;}busy=true;$('#wizNext').disabled=true;$('#wizNext').textContent='Creating…';try{const complete=keyCount()===total();const examId=crypto.randomUUID();design.examId=examId;design.formId=D.sign(design);const created=await Store.createExam({...p,id:examId,sheet_layout:design},complete?key:[]);await refresh();showExamCreatedActions({...created,sheet_layout:design},complete);}catch(err){busy=false;if(err.createdExam){await refresh();showExamCreatedActions(err.createdExam,false,Store.friendlyError(err));return;}error(Store.friendlyError(err));const b=$('#wizNext');if(b){b.disabled=false;b.textContent='Create Exam'}}});
+    }
+    render();
   }
 
 
@@ -746,13 +695,15 @@
       <div class="modal-head"><div><span class="kicker">${keyError ? 'EXAM SAVED · KEY NEEDS ATTENTION' : 'EXAM READY'}</span><h3>${esc(exam.title)}</h3><p>${hasKey ? 'The exam and answer key are saved.' : 'The exam is saved. You can download the answer sheet now and add the correct answers later.'}</p></div><button class="icon-btn" data-close-modal>✕</button></div>
       ${keyError ? `<div role="alert" class="gd-key-save-warning"><strong>Answer key not saved</strong><p>${esc(keyError)}</p><small>After fixing Supabase, open Exams → Set / Update Answer Key. Do not create the exam again.</small></div>` : ''}
       <div class="exam-ready-body">
-        <div class="exam-ready-summary"><strong>${exam.question_count} items</strong><span>A–${String.fromCharCode(64 + Number(exam.choice_count || 4))} choices</span></div>
+        <div class="exam-ready-summary"><strong>${exam.question_count} items</strong><span>${window.GradeDockSheet.choicesLabel(exam)} choices</span></div>
+        <button id="createdDesigner" class="btn btn-primary btn-block">✎ Design Answer Sheet</button>
         <button id="createdDownloadSheetPdf" class="btn btn-primary btn-block">⇩ Download Answer Sheet PDF</button>
         <button id="createdDownloadSheetPng" class="btn btn-soft btn-block">⇩ Download Answer Sheet Image (PNG)</button>
         <button id="createdManageKey" class="btn btn-soft btn-block">✎ ${hasKey ? 'Update Answer Key' : 'Add Answer Key Later'}</button>
         <button id="createdScanPapers" class="btn btn-soft btn-block">⌗ Go to Scan Papers</button>
       </div>
       <div class="modal-actions exam-ready-actions"><button type="button" class="btn btn-soft" data-close-modal>Done</button></div>`);
+    $('#createdDesigner').onclick = () => { closeModal(); openDesigner(exam.id); };
     $('#createdDownloadSheetPdf').onclick = () => downloadSheetPdf(exam.id);
     $('#createdDownloadSheetPng').onclick = () => downloadSheetPng(exam.id);
     $('#createdManageKey').onclick = () => manageExamKey(exam.id);
@@ -768,14 +719,14 @@
   function downloadSheetPdf(id) {
     const exam = state.exams.find(x => x.id === id);
     if (!exam) return;
-    window.GradeDockSheet.downloadPdf(exam, state.user?.full_name || 'Teacher');
+    if(exam.sheet_layout) window.GradeDockDesigner.pdf(exam,exam.sheet_layout); else window.GradeDockSheet.downloadPdf(exam, state.user?.full_name || 'Teacher');
     toast('Answer sheet PDF downloaded');
   }
 
   function downloadSheetPng(id) {
     const exam = state.exams.find(x => x.id === id);
     if (!exam) return;
-    window.GradeDockSheet.downloadPng(exam, state.user?.full_name || 'Teacher');
+    if(exam.sheet_layout){ const c=window.GradeDockDesigner.draw(exam,exam.sheet_layout,3);c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='GradeDock-'+exam.sheet_layout.formId+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}); }else window.GradeDockSheet.downloadPng(exam, state.user?.full_name || 'Teacher');
     toast('Answer sheet PNG downloaded');
   }
 
@@ -804,8 +755,7 @@
       return `<div class="radio-key-row">
         <span class="radio-key-number">${i + 1}</span>
         <div class="key-radio-options" role="radiogroup" aria-label="Correct answer for item ${i + 1}">
-          ${Array.from({ length: Number(exam.choice_count || 4) }, (_, j) => {
-            const value = String.fromCharCode(65 + j);
+          ${window.GradeDockSheet.isIdentification(exam,i+1) ? `<input type="text" maxlength="500" data-manual-id-key="${i}" placeholder="Correct answer | alternative" value="${esc(current)}">` : window.GradeDockSheet.choicesFor(exam,i+1).map(value => {
             return `<label class="key-radio-choice"><input type="radio" name="manual-key-${i}" data-manual-key-radio="${i}" value="${value}" ${current === value ? 'checked' : ''}><span>${value}</span></label>`;
           }).join('')}
         </div>
@@ -813,13 +763,13 @@
     }).join('');
 
     const collectManualKey = () => Array.from({ length: Number(exam.question_count) }, (_, i) =>
-      document.querySelector(`[data-manual-key-radio="${i}"]:checked`)?.value || ''
+      document.querySelector(`[data-manual-id-key="${i}"]`)?.value.trim() || document.querySelector(`[data-manual-key-radio="${i}"]:checked`)?.value || ''
     );
 
     modal(`
       <div class="modal-head"><div><span class="kicker">ANSWER KEY</span><h3>${esc(exam.title)}</h3><p>Enter the correct answers manually, or use the Excel template. A complete key is only required when you are ready to scan and score papers.</p></div><button class="icon-btn" data-close-modal>✕</button></div>
       <div class="exam-ready-body key-manager-body">
-        <div class="exam-ready-summary"><strong>${currentKey.length === Number(exam.question_count) && currentKey.every(Boolean) ? 'Key ready' : 'No complete key yet'}</strong><span>${exam.question_count} items • A-${String.fromCharCode(64 + Number(exam.choice_count || 4))}</span></div>
+        <div class="exam-ready-summary"><strong>${currentKey.length === Number(exam.question_count) && currentKey.every(Boolean) ? 'Key ready' : 'No complete key yet'}</strong><span>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)}</span></div>
         <div class="manual-key-section">
           <div class="key-head"><strong>Manual answer key</strong><span class="muted">Choose one answer for every item, then save.</span></div>
           <div class="key-grid manual-key-grid">${manualGrid()}</div>
@@ -834,6 +784,7 @@
 
     $('#saveManualKey').onclick = async () => {
       const key = collectManualKey();
+      if((exam.id_items||[]).some(n=>key[n-1] && key[n-1].split("|").some(v=>!v.trim()))) {toast("Remove empty alternative answers from identification keys.", "warn");return;}
       if (key.length !== Number(exam.question_count) || key.some(x => !x)) {
         toast('Choose a correct answer for every item before saving the manual key.', 'warn');
         return;
@@ -861,9 +812,13 @@
         if (imported.answers.length !== imported.questionCount || imported.answers.some(x => !x)) {
           throw new Error('Complete every active Correct Answer row in the Excel file before uploading it.');
         }
+        const layoutChanged = imported.questionCount !== Number(exam.question_count) || imported.choiceCount !== Number(exam.choice_count) || window.GradeDockSheet.formatTfItems(imported.tfItems) !== window.GradeDockSheet.formatTfItems(exam.tf_items) || window.GradeDockSheet.formatTfItems(imported.idItems) !== window.GradeDockSheet.formatTfItems(exam.id_items);
+        if (layoutChanged && (exam.sheet_layout || state.results.some(r=>r.exam_id===exam.id))) throw new Error('This exam has saved results. Create a new exam to change its question types or layout.');
         await Store.updateExam(exam.id, {
           question_count: imported.questionCount,
           choice_count: imported.choiceCount,
+          ...((imported.tfItems.length || (exam.tf_items || []).length) ? {tf_items: imported.tfItems} : {}),
+          ...((imported.idItems.length || (exam.id_items || []).length) ? {id_items: imported.idItems} : {}),
           ...(imported.title ? { title: imported.title } : {})
         });
         await Store.replaceExamKey(exam.id, imported.answers);
@@ -1061,8 +1016,9 @@
         ? `${r.uncertain} response${r.uncertain === 1 ? '' : 's'} need teacher confirmation before saving to ${r.className}.${mirrorNote}`
       : `All responses were read clearly. This result will be saved to ${r.className}.${mirrorNote}`;
 
-    const choices = ['', ...Array.from({ length: Number(r.exam.choice_count || 4) }, (_, i) => String.fromCharCode(65 + i))];
+    const choicesForReview = number => ['', ...window.GradeDockSheet.choicesFor(r.exam,number)];
     const stateLabel = a => {
+      if(a.identification) return a.state !== 'ok' ? 'Unchecked — read the handwriting and choose Correct or Incorrect.' : (a.isCorrect ? '✓ Correct — teacher checked' : '✕ Incorrect — teacher checked');
       if (a.state === 'multiple') return 'Multiple marks — choose one';
       if (a.state === 'blank') return 'No clear mark — confirm blank or choose';
       if (a.state === 'low') return `Item ${a.question}: ${a.answer ? 'Possible '+a.answer : 'Unreadable'} — verify on paper`;
@@ -1072,11 +1028,11 @@
     $('#scanResult').innerHTML = `
       <div class="scan-section-pill">SECTION: <strong>${esc(r.className)}</strong></div>
       <div class="score-hero"><div><small>SCORE</small><strong id="liveScore">${r.correct}/${r.total}</strong><span id="livePct">${r.percentage}%</span></div><div class="score-ring">${r.percentage}%</div></div>
-      <div class="review-help"><strong>${r.orientationAmbiguous ? 'Review all answers: page direction not certain' : r.layoutUncertain ? 'Row-by-row recognition: check highlighted letters' : 'Review highlighted items.'}</strong><span>Check the selected answers, especially Multiple?, Blank?, or Light mark. Confirm items individually or use Confirm All after reviewing. GradeDock will not save until all are confirmed.</span><div class="review-bulk-actions"><span id="reviewPendingCount">${r.uncertain} item${r.uncertain === 1 ? '' : 's'} to confirm</span><button type="button" id="confirmAllReviewBtn" class="btn btn-soft" ${r.uncertain && !r.requiresIndividualReview ? '' : 'disabled'} title="Bulk confirmation is disabled if the printed row positions are uncertain">✓ Confirm All</button></div></div>
-      <div class="answer-review">${r.answers.map(a => {
+      <div class="review-help"><strong>${r.orientationAmbiguous ? 'Review all answers: page direction not certain' : r.layoutUncertain ? 'Row-by-row recognition: check highlighted letters' : 'Review highlighted items.'}</strong><span>Verify uncertain bubble answers. For Identification, read the cropped handwriting and tap Correct or Incorrect. Typing is optional. GradeDock saves only after all items are checked.</span><div class="review-bulk-actions"><span id="reviewPendingCount">${r.uncertain} item${r.uncertain === 1 ? '' : 's'} to confirm</span><button type="button" id="confirmAllReviewBtn" class="btn btn-soft" ${r.answers.some(a=>!a.identification&&a.state!=='ok') && !r.requiresIndividualReview ? '' : 'disabled'} title="Bulk confirmation is disabled if the printed row positions are uncertain">✓ Confirm bubbles</button></div></div>
+      <div class="answer-review">${r.answers.filter(a=>!a.identification).map(a => {
         const needsConfirm = a.state !== 'ok';
-        const options = choices.map(x => `<option value="${x}" ${x === a.answer ? 'selected' : ''}>${x || 'Blank'}</option>`).join('');
-        return `<div class="answer-chip ${needsConfirm ? 'uncertain needs-confirm' : a.isCorrect ? 'correct' : 'wrong'}" data-answer-chip="${a.question}">
+        const options = choicesForReview(a.question).map(x => `<option value="${x}" ${x === a.answer ? 'selected' : ''}>${x || 'Blank'}</option>`).join('');
+        return `<div class="answer-chip ${a.identification ? 'identification-chip' : ''} ${needsConfirm ? 'uncertain needs-confirm' : a.isCorrect ? 'correct' : 'wrong'}" data-answer-chip="${a.question}">
           <b>${a.question}</b>
           <select data-review="${a.question}" aria-label="Answer for item ${a.question}">${options}</select>
           <small data-review-status="${a.question}">${stateLabel(a)}</small>
@@ -1084,6 +1040,7 @@
         </div>`;
       }).join('')}
       </div>
+      ${r.answers.some(a=>a.identification) ? `<section class="gd-id-review" aria-label="Identification review"><header><div><h3>Identification checking</h3><p>Read each actual handwritten answer. No typing required.</p></div><span id="idReviewCount" aria-live="polite"></span></header><div class="gd-id-progress" role="progressbar" aria-label="Identification progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="idReviewProgress"></i></div><div class="gd-id-toolbar"><button type="button" id="idUncheckedToggle" class="btn btn-soft" aria-pressed="false">Show unchecked only</button></div><div class="gd-id-list">${r.answers.filter(a=>a.identification).map(a=>`<article class="gd-id-card" data-answer-chip="${a.question}"><div class="gd-id-head"><strong>Item ${a.question}</strong><span data-review-status="${a.question}">${stateLabel(a)}</span></div>${a.crop?`<button type="button" class="gd-id-image" data-zoom-id="${a.question}" aria-label="Enlarge handwritten answer for item ${a.question}"><img src="${esc(a.crop)}" alt="Handwritten answer for item ${a.question}"><span>Tap to enlarge</span></button>`:'<div class="gd-id-noimage">Crop unavailable. Verify the original paper, or retake the photo.</div>'}<div class="gd-id-key"><span>Answer key</span><strong>${esc(a.key)}</strong></div><details><summary>Optional answer transcription</summary><input type="text" maxlength="500" data-id-text="${a.question}" aria-label="Optional transcription for item ${a.question}" placeholder="Type what the student wrote (optional)" value="${esc(a.answer)}"></details><div class="gd-id-buttons"><button type="button" data-id-grade="${a.question}" data-grade="correct" aria-pressed="false">✓ Correct</button><button type="button" data-id-grade="${a.question}" data-grade="incorrect" aria-pressed="false">✕ Incorrect</button></div></article>`).join('')}</div></section>` : ''}
       <div class="save-scan"><div class="scanned-name-wrap"><label class="gd-name-label" for="scannedStudentName">Student name — search or select</label><input id="scannedStudentName" type="search" autocomplete="off" placeholder="Search student name…"><select id="gdScanRosterSelect" aria-label="Select student from roster"><option value="">Choose from class roster…</option></select><small id="nameOcrStatus">Reading the handwritten name…</small></div><div class="scan-save-actions"><button id="retryScanBtn" type="button" class="btn btn-soft">↻ Retry scan</button><button id="saveScanBtn" class="btn btn-primary" ${r.uncertain ? 'disabled' : ''}>Save to ${esc(r.className)}</button></div></div>`;
 
     const roster = state.students.filter(s => s.class_id === r.classId).sort((a,b)=>a.full_name.localeCompare(b.full_name));
@@ -1108,18 +1065,50 @@
         if (confirm) confirm.classList.remove('hidden');
       } else {
         chip.classList.add(a.isCorrect ? 'correct' : 'wrong');
-        if (status) status.textContent = a.answer ? (a.isCorrect ? '✓ Correct' : `✕ Key: ${a.key}`) : 'Blank confirmed';
+        if (status) status.textContent = a.identification ? stateLabel(a) : (a.answer ? (a.isCorrect ? '✓ Correct' : `✕ Key: ${a.key}`) : 'Blank confirmed');
         if (confirm) confirm.remove();
       }
     };
 
+    const idRows = r.answers.filter(a=>a.identification);
+    let onlyUnchecked = false;
+    const updateIdReview = () => {
+      if(!idRows.length) return;
+      const checked=idRows.filter(a=>a.state==='ok').length, correct=idRows.filter(a=>a.state==='ok'&&a.isCorrect).length;
+      $('#idReviewCount').textContent = `${checked}/${idRows.length} checked · ${correct} correct`;
+      const percent=Math.round(checked/idRows.length*100);
+      $('#idReviewProgress').style.width=percent+'%';
+      $('.gd-id-progress').setAttribute('aria-valuenow',String(percent));
+      for(const a of idRows){
+        const card=$(`[data-answer-chip="${a.question}"]`);
+        card.classList.toggle('hidden',onlyUnchecked&&a.state==='ok');
+        card.classList.toggle('id-correct',a.state==='ok'&&a.isCorrect);
+        card.classList.toggle('id-incorrect',a.state==='ok'&&!a.isCorrect);
+        card.querySelector('[data-grade="correct"]').setAttribute('aria-pressed',String(a.state==='ok'&&a.isCorrect));
+        card.querySelector('[data-grade="incorrect"]').setAttribute('aria-pressed',String(a.state==='ok'&&!a.isCorrect));
+        card.querySelector('[data-review-status]').textContent=stateLabel(a);
+      }
+    };
+    const setManualGrade=(question,correct)=>{
+      if(state.scan!==r)return;
+      const a=idRows.find(x=>x.question===question);if(!a)return;
+      a.isCorrect=Boolean(correct);a.state='ok';a.manualGrade=true;
+      updateIdReview();recalcScan();
+    };
+    $$('[data-id-grade]').forEach(btn=>btn.onclick=()=>setManualGrade(Number(btn.dataset.idGrade),btn.dataset.grade==='correct'));
+    $$('[data-id-text]').forEach(input=>input.oninput=()=>{const a=idRows.find(x=>x.question===Number(input.dataset.idText));if(a)a.answer=input.value;});
+    const filterBtn=$('#idUncheckedToggle');
+    if(filterBtn)filterBtn.onclick=()=>{onlyUnchecked=!onlyUnchecked;filterBtn.setAttribute('aria-pressed',String(onlyUnchecked));filterBtn.textContent=onlyUnchecked?'Show all answers':'Show unchecked only';updateIdReview();};
+    $$('[data-zoom-id]').forEach(btn=>btn.onclick=()=>{const a=idRows.find(x=>x.question===Number(btn.dataset.zoomId));if(a?.crop)openHandwritingZoom(a.crop,a.question,a.key,correct=>setManualGrade(a.question,correct));});
+    updateIdReview();
+    $$('[data-review]').forEach(sel => sel.addEventListener('input',()=>{sel.dataset.teacherEdited='1';}));
     $$('[data-review]').forEach(sel => sel.onchange = () => {
       const a = r.answers.find(x => x.question == sel.dataset.review);
       if (!a) return;
       a.answer = sel.value;
       // A highlighted item stays unresolved until the teacher explicitly confirms it.
       if (a.state === 'ok') {
-        a.isCorrect = Boolean(a.answer) && a.answer === a.key;
+        a.isCorrect = window.GradeDockSheet.matchesAnswer(a.answer,a.key,a.identification);
         updateChip(a);
         recalcScan();
       } else {
@@ -1135,7 +1124,7 @@
       const sel = $(`[data-review="${a.question}"]`);
       a.answer = sel ? sel.value : a.answer;
       a.state = 'ok';
-      a.isCorrect = Boolean(a.answer) && a.answer === a.key;
+      a.isCorrect = window.GradeDockSheet.matchesAnswer(a.answer,a.key,a.identification);
       updateChip(a);
       recalcScan();
       const next = r.answers.find(x => x.state !== 'ok');
@@ -1146,7 +1135,8 @@
     });
 
     $('#confirmAllReviewBtn').onclick = () => {
-      const remaining = r.answers.filter(a => a.state !== 'ok');
+      if(r.requiresIndividualReview) return;
+      const remaining = r.answers.filter(a => !a.identification && a.state !== 'ok');
       if (!remaining.length) return;
       modal(`<div class="confirm-all-dialog"><h3>Confirm all ${remaining.length} items?</h3
         <p>This will accept the currently selected answer (including Blank) for every highlighted item. Please check uncertain, multiple-mark, and blank items against the paper first. This does not save the result yet.</p>
@@ -1156,7 +1146,7 @@
           const sel = $(`[data-review="${a.question}"]`);
           a.answer = sel ? sel.value : a.answer;
           a.state = 'ok';
-          a.isCorrect = Boolean(a.answer) && a.answer === a.key;
+          a.isCorrect = window.GradeDockSheet.matchesAnswer(a.answer,a.key,a.identification);
           updateChip(a);
         });
         recalcScan();
@@ -1167,6 +1157,13 @@
 
     $('#retryScanBtn').onclick = retryScan;
     $('#saveScanBtn').onclick = saveScan;
+  }
+
+  function openHandwritingZoom(crop,question,key,onGrade){
+    if(!/^data:image\/(png|jpeg|webp);base64,/.test(String(crop||'')))return;
+    modal(`<div class="modal-head"><div><h3>Item ${Number(question)} — Handwriting</h3><p>Read the student's actual answer.</p></div><button class="icon-btn" data-close-modal aria-label="Close">✕</button></div><div class="gd-id-zoom-body"><div class="gd-id-zoom-scroll"><img src="${esc(crop)}" alt="Enlarged handwritten response"></div><div class="gd-id-key"><span>Answer key</span><strong>${esc(key)}</strong></div><div class="gd-id-buttons"><button type="button" id="zoomCorrect" data-grade="correct">✓ Correct</button><button type="button" id="zoomIncorrect" data-grade="incorrect">✕ Incorrect</button></div></div>`);
+    $('#zoomCorrect').onclick=()=>{onGrade(true);closeModal();};
+    $('#zoomIncorrect').onclick=()=>{onGrade(false);closeModal();};
   }
 
   function retryScan() {
@@ -1202,7 +1199,7 @@
     const count = $('#reviewPendingCount');
     if (count) count.textContent = `${r.uncertain} item${r.uncertain === 1 ? '' : 's'} to confirm`;
     const bulkBtn = $('#confirmAllReviewBtn');
-    if (bulkBtn) bulkBtn.disabled = r.uncertain === 0;
+    if (bulkBtn) bulkBtn.disabled = !r.answers.some(a=>!a.identification&&a.state!=='ok') || r.requiresIndividualReview;
     const saveBtn = $('#saveScanBtn');
     if (saveBtn) saveBtn.disabled = r.uncertain > 0;
     const badge = $('#scanConfidence');
@@ -1285,7 +1282,7 @@
 
     const key = await Store.examKey(examId);
     const choiceCount = Number(exam.choice_count || 4);
-    const choices = Array.from({ length: choiceCount }, (_, i) => String.fromCharCode(65 + i));
+    const choices = [...new Set(Array.from({length:Number(exam.question_count)},(_,i)=>window.GradeDockSheet.choicesFor(exam,i+1)).flat())].sort((a,b)=>['A','B','C','D','E','T','F'].indexOf(a)-['A','B','C','D','E','T','F'].indexOf(b));
     const questionCount = Number(exam.question_count || key.length || 0);
     const sorted = [...usable].sort((a, b) => Number(b.result.score || 0) - Number(a.result.score || 0) || String(a.result.student_name || '').localeCompare(String(b.result.student_name || '')) || String(a.result.id || '').localeCompare(String(b.result.id || '')));
     const groupSize = Analysis.groupSize(sorted.length);
@@ -1298,10 +1295,10 @@
       const answerRows = usable.map(entry => answerAt(entry, item)).filter(Boolean);
       const n = answerRows.length;
       const correct = answerRows.filter(a => Boolean(a.is_correct)).length;
-      const blank = answerRows.filter(a => !String(a.student_answer || '').trim()).length;
+      const blank = answerRows.filter(a => !a.is_correct && (window.GradeDockSheet.isIdentification(exam,item) ? a.status==='blank' : !String(a.student_answer || '').trim())).length;
       const incorrect = Math.max(0, n - correct - blank);
       const percentCorrect = n ? Math.round(correct / n * 10000) / 100 : 0;
-      const distribution = Object.fromEntries(choices.map(choice => [choice, answerRows.filter(a => a.student_answer === choice).length]));
+      const distribution = Object.fromEntries(choices.map(choice => [choice, window.GradeDockSheet.isIdentification(exam,item) ? 0 : answerRows.filter(a => a.student_answer === choice).length]));
       const upperCorrect = upper.filter(entry => Boolean(answerAt(entry, item)?.is_correct)).length;
       const lowerCorrect = lower.filter(entry => Boolean(answerAt(entry, item)?.is_correct)).length;
       const metrics = Analysis.metrics(upperCorrect, lowerCorrect, groupSize);
@@ -1845,20 +1842,6 @@
       }
     };
 
-    $('#switchCameraBtn').onclick = async () => {
-      if (!requireScanContext()) return;
-      try {
-        await window.GradeDockScanner.switchCamera($('#cameraVideo'));
-        $('#cameraPlaceholder').classList.add('hidden');
-        $('#captureBtn').disabled = false;
-        startCameraAssist();
-        $('#scanStatusText').textContent = 'Camera switched. Follow the live scanning message below the camera.';
-      } catch (err) {
-        stopCameraAssist();
-        $('#scanStatusText').textContent = err.message;
-        toast(err.message, 'warn');
-      }
-    };
 
     $('#captureBtn').onclick = async () => {
       if (!requireScanContext()) return;

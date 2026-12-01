@@ -14,8 +14,10 @@
   <link rel="icon" href="assets/favicon-32.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="css/styles.css?v=3.35" />
+  <link rel="stylesheet" href="css/styles.css?v=production-20261201" />
   <link rel="stylesheet" href="css/pwa.css?v=1" />
+<link rel="stylesheet" href="css/designer.css?v=production-20261201">
+<link rel="stylesheet" href="css/exam-wizard.css?v=production-20261201">
 </head>
 <body>
   <div id="toastHost" class="toast-host"></div>
@@ -115,10 +117,9 @@
             <div class="scan-context-note">Results from this scan will be filed under the selected section.</div>
             <div class="scan-mode-tabs"><button id="cameraTab" class="scan-tab active">📷 Use camera</button><button id="uploadTab" class="scan-tab">🖼 Upload image</button></div>
             <div id="cameraMode" class="scan-mode active">
-              <div class="camera-fullview-head"><strong>Camera scanner</strong><button id="closeFullViewBtn" type="button" class="btn btn-soft" aria-label="Exit full camera view">✕ Close</button></div>
               <div class="camera-stage">
                 <video id="cameraVideo" playsinline autoplay muted></video>
-                <div class="camera-placeholder" id="cameraPlaceholder"><span>📷</span><strong>Camera is off</strong><small>Select a section and exam, then start the camera. Use Full view for a larger preview.</small></div>
+                <div class="camera-placeholder" id="cameraPlaceholder"><span>📷</span><strong>Camera is off</strong><small>Select a section and exam, then start the camera.</small></div>
                 <div id="cameraScanAssist" class="camera-scan-assist hidden" role="status" aria-live="polite">
                   <span class="camera-scan-assist-label">NOT READY</span>
                   <strong id="cameraScanAssistTitle">Position the answer sheet</strong>
@@ -126,7 +127,7 @@
                   <span class="camera-scan-assist-icon" id="cameraScanAssistIcon" aria-hidden="true">!</span>
                 </div>
               </div>
-              <div class="camera-actions"><button id="startCameraBtn" class="btn btn-soft">Start camera</button><button id="switchCameraBtn" class="btn btn-soft">Switch camera</button><button id="cameraOrientationBtn" class="btn btn-soft" type="button" aria-pressed="false">↔ Landscape</button><button id="cameraFullViewBtn" class="btn btn-soft" type="button" aria-pressed="false">⛶ Full view</button><button id="captureBtn" class="btn btn-primary" disabled>📸 Capture & check</button></div>
+              <div class="camera-actions"><button id="startCameraBtn" class="btn btn-soft">Start camera</button><button id="cameraOrientationBtn" class="btn btn-soft" type="button" aria-pressed="false">↔ Landscape</button><button id="captureBtn" class="btn btn-primary" disabled>📸 Capture & check</button></div>
               <div class="camera-fallback"><span id="cameraHelpText">If live camera is blocked, you can take a photo using your device camera instead.</span><label class="btn btn-soft btn-compact" for="cameraFallbackFile">Take photo instead</label><input id="cameraFallbackFile" type="file" accept="image/*" capture="environment" hidden /></div>
             </div>
             <div id="uploadMode" class="scan-mode">
@@ -170,7 +171,7 @@
       <section id="page-settings" class="page">
         <div class="settings-grid">
           <section class="panel"><div class="panel-head"><div><h3>Profile</h3><p>Your teacher workspace identity.</p></div></div><form id="profileForm" class="form-stack"><label>Full name<input id="profileName" /></label><label>School<input id="profileSchool" placeholder="School name" /></label><button class="btn btn-primary" type="submit">Save profile</button></form></section>
-          <section class="panel"><div class="panel-head"><div><h3>Scanning</h3><p>Control how scan images are handled.</p></div></div><label class="toggle-row"><div><strong>Store scanned images</strong><small>Upload captured images to your private Supabase Storage bucket.</small></div><input id="storeScansToggle" type="checkbox" /></label><div class="info-box">Bubble recognition runs in the browser. Images do not need to leave the device unless this setting is enabled.</div></section>
+          <section class="panel"><div class="panel-head"><div><h3>Scanning</h3><p>Control how scan images are handled.</p></div></div><label class="toggle-row"><div><strong>Store scanned images</strong><small>Save full scans in private storage and identification crops in your private GradeDock records.</small></div><input id="storeScansToggle" type="checkbox" /></label><div class="info-box">Recognition and manual grading run in the browser. Saved scores and optional transcriptions sync to your account. Scan images and cropped handwriting are uploaded only when this setting is enabled.</div></section>
           <section class="panel"><div class="panel-head"><div><h3>GradeDock App</h3><p>Open GradeDock directly from your Home Screen or desktop.</p></div></div><div class="gd-pwa-settings"><p id="gdPwaStatus">Checking install status…</p><button id="gdInstallSettingsBtn" class="btn btn-primary" type="button">Install GradeDock</button><small>Camera access requires HTTPS or localhost. Saving records to Supabase requires an internet connection.</small></div></section>
           <section class="panel"><div class="panel-head"><div><h3>Connection</h3><p>Backend status for this installation.</p></div></div><div id="connectionCard"></div></section>
         </div>
@@ -206,19 +207,20 @@
     </div>
   </dialog>
 
+  
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.95.0/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
   <script src="js/config.js"></script>
-  <script src="js/sheet.js"></script>
-  <script src="js/excel.js"></script>
-  <script src="js/scanner.js?v=3.35"></script>
-  <script src="js/store.js?v=3.27"></script>
+  <script src="js/sheet.js?v=production-20261201"></script>
+  <script src="js/excel.js?v=production-20261201"></script>
+  <script src="js/scanner.js?v=production-20261201"></script>
+  <script src="js/store.js?v=production-20261201"></script>
   <script src="js/roster-import.js?v=4"></script>
   <script src="js/item-analysis.js?v=1"></script>
-  <script src="js/app.js?v=results-1"></script>
-  <script src="js/camera-fullview.js?v=3.35"></script>
+  <script src="js/designer.js?v=production-20261201"></script>
+  <script src="js/app.js?v=production-20261201"></script>
   <script src="js/ui-extras.js?v=2"></script>
   <script src="js/pwa.js?v=1"></script>
 </body>

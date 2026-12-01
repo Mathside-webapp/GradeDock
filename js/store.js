@@ -229,10 +229,10 @@
       }));
     },
 
-    async resultAnswers(resultId) {
+    async resultAnswers(resultId, includeCrop = false) {
       
       const { data, error } = await client.from('result_answers')
-        .select('result_id,question_number,student_answer,correct_answer,is_correct,status')
+        .select('result_id,question_number,student_answer,correct_answer,is_correct,status' + (includeCrop ? ',crop' : ''))
         .eq('result_id', resultId)
         .order('question_number');
       if (error) throw error;
@@ -320,7 +320,8 @@
         student_answer: a.answer || null,
         correct_answer: a.key || null,
         is_correct: a.isCorrect,
-        status: a.state
+        status: a.state,
+        crop: localStorage.getItem('gradedock_store_scans') === '1' && a.identification && typeof a.crop === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(a.crop) && a.crop.length <= 2000000 ? a.crop : null
       }));
       const q = await client.from('result_answers').insert(answerRows);
       if (q.error) throw q.error;

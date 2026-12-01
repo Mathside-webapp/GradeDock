@@ -2,13 +2,13 @@
    Cache only static app files; never intercept Supabase/API or third-party requests.
    Navigation is network-first, with an informational offline fallback.
 */
-const CACHE_NAME = 'gradedock-shell-v3-results-1';
+const CACHE_NAME = 'gradedock-shell-production-20261201';
 const CACHE_PREFIX = 'gradedock-shell-';
 const SHELL = [
   './offline.html', './manifest.webmanifest', './assets/favicon-32.png',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
-  './icons/maskable-512.png', './css/styles.css?v=3.35', './css/pwa.css?v=1',
-  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=3.27', './js/scanner.js?v=3.35', './js/app.js?v=results-1', './js/camera-fullview.js?v=3.35'
+  './icons/maskable-512.png', './css/styles.css?v=production-20261201', './css/pwa.css?v=1',
+  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=production-20261201', './js/sheet.js?v=production-20261201', './js/excel.js?v=production-20261201', './js/scanner.js?v=production-20261201', './js/app.js?v=production-20261201', './js/designer.js?v=production-20261201', './css/designer.css?v=production-20261201', './css/exam-wizard.css?v=production-20261201'
 ];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -20,7 +20,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key=>key.startsWith(CACHE_PREFIX)&&key!==CACHE_NAME).map(key=>caches.delete(key)));
+    await Promise.all(keys.filter(key=>(key.startsWith(CACHE_PREFIX)||key.startsWith('gradedock-phone-test-shell-'))&&key!==CACHE_NAME).map(key=>caches.delete(key)));
     await self.clients.claim();
   })());
 });
