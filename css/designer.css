@@ -11,3 +11,15 @@
 .gd-designer [data-a="fullview"][aria-pressed="true"]{background:#eaf2ff;border-color:#9bb9ec;color:#245dc3;}
 .gd-designer.gd-d-fullview .gd-d-paper-scroll #gd-d-paper{max-width:none;}
 @media(max-width:650px){.gd-designer.gd-d-fullview header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));}.gd-designer.gd-d-fullview .gd-d-main{padding-bottom:env(safe-area-inset-bottom);}}
+
+/* Document zoom controls; zoom affects only preview CSS, not saved sheet geometry. */
+.gd-designer .gd-d-paper-scroll #gd-d-paper{max-width:none;flex:none;}
+.gd-designer .gd-d-zoom-bar{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;padding:5px 12px;border-top:1px solid #dce3ec;background:#fff;}
+.gd-designer .gd-d-zoom-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;flex:1;}
+.gd-designer .gd-d-zoom-controls button{padding:0;min-width:30px;min-height:30px;font-size:19px;line-height:1;border:0;background:transparent;}
+.gd-designer .gd-d-zoom-controls button:hover{background:#edf3fb;}
+.gd-designer .gd-d-zoom-controls input[type="range"]{width:clamp(80px,15vw,180px);min-width:0;flex:0 1 180px;appearance:auto;accent-color:#245dc3;height:28px;margin:0;padding:0;border:0;border-radius:0;background:transparent;cursor:pointer;touch-action:pan-y;}
+.gd-designer #gd-d-zoom-value{min-width:46px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;font-weight:600;}
+.gd-designer [data-a="zoomfit"]{white-space:nowrap;font-size:11px;min-height:30px;padding:5px 8px;}
+.gd-designer [data-a="zoomfit"][aria-pressed="true"]{background:#eaf2ff;color:#245dc3;border-color:#b8cef0;}
+@media(max-width:650px){.gd-designer .gd-d-zoom-bar{gap:4px;padding-inline:8px;}.gd-designer .gd-d-zoom-controls{gap:4px;}.gd-designer .gd-d-zoom-controls button{min-height:38px;min-width:32px;}}
