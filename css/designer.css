@@ -23,3 +23,5 @@
 .gd-designer [data-a="zoomfit"]{white-space:nowrap;font-size:11px;min-height:30px;padding:5px 8px;}
 .gd-designer [data-a="zoomfit"][aria-pressed="true"]{background:#eaf2ff;color:#245dc3;border-color:#b8cef0;}
 @media(max-width:650px){.gd-designer .gd-d-zoom-bar{gap:4px;padding-inline:8px;}.gd-designer .gd-d-zoom-controls{gap:4px;}.gd-designer .gd-d-zoom-controls button{min-height:38px;min-width:32px;}}
+
+.gd-designer .gd-d-insert-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.gd-designer [data-a="add-text"]{background:#eaf2ff;color:#245dc3;border-color:#b8cef0}.gd-designer textarea{display:block;width:100%;margin-top:4px;padding:8px 9px;border:1px solid #cbd5e1;border-radius:7px;font:14px system-ui;color:#152337;background:white;resize:vertical;min-height:80px}.gd-designer .gd-d-check{display:flex;align-items:center;gap:8px}.gd-designer .gd-d-check input{width:auto;margin:0;accent-color:#245dc3}.gd-designer .gd-d-delete-text{width:100%;color:#b91c1c;border-color:#f0c6c6}.gd-designer .gd-d-delete-text:hover{background:#fff1f1}
