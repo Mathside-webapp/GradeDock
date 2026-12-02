@@ -4,3 +4,10 @@
 .gd-designer{inset:0;margin:auto;width:min(94vw,1500px);height:min(88vh,1050px);height:min(88dvh,1050px);max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);padding:0;border:1px solid #dce3ec;border-radius:16px;box-shadow:0 24px 100px #14233a55;overflow:hidden}
 .gd-designer:not([open]){display:none}.gd-designer::backdrop{background:rgba(15,23,42,.52)}.gd-designer header{flex-shrink:0}.gd-designer header .gd-d-actions{justify-content:flex-end}.gd-designer header [data-a="close"]{color:#334155}.gd-designer header [data-a="save"]{padding-inline:16px}.gd-d-paper-scroll #gd-d-paper{max-width:900px}.gd-designer[aria-busy="true"]{cursor:wait}
 @media(max-width:650px){.gd-designer{width:calc(100vw - 18px);height:92dvh;max-width:calc(100vw - 18px);max-height:92dvh;border-radius:12px;overflow:hidden}.gd-designer header{gap:8px}.gd-designer header h2{font-size:19px}.gd-designer header .gd-d-actions{justify-content:flex-start}.gd-d-main{min-height:0;overflow:auto;flex:1}.gd-d-work{flex-shrink:0}.gd-d-sidebar{flex-shrink:0}}
+
+/* Optional full-viewport editor: keep the native dialog, tools and draft intact. */
+.gd-designer.gd-d-fullview{inset:0;margin:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;box-shadow:none;}
+.gd-designer [data-a="fullview"]{white-space:nowrap;min-width:92px;}
+.gd-designer [data-a="fullview"][aria-pressed="true"]{background:#eaf2ff;border-color:#9bb9ec;color:#245dc3;}
+.gd-designer.gd-d-fullview .gd-d-paper-scroll #gd-d-paper{max-width:none;}
+@media(max-width:650px){.gd-designer.gd-d-fullview header{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));}.gd-designer.gd-d-fullview .gd-d-main{padding-bottom:env(safe-area-inset-bottom);}}
