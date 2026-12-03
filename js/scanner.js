@@ -687,7 +687,7 @@
       // cutoff. The printed outline and any inside letter are excluded.
       const inkOffsets=[true,false].map(empty=>{const pts=[];for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
         if(dx*dx+dy*dy>81||(!empty&&Math.abs(dx)<=5.5&&Math.abs(dy)<=7.5))continue;
-        pts.push([dx/12,dy/12,(dy>=0?2:0)+(dx>=0?1:0)]);
+        pts.push([dx/12,dy/12,(dy>=0?2:0)+(dx>=0?1:0),(dy+10)*21+dx+10]);
       }return pts;});
       const bubbleInk=(cx,cy,offset,b)=>{
         const radius=b.r||12, sample=(dx,dy)=>{
@@ -704,26 +704,43 @@
         }
         const paper=quantile(bg,.55), spread=quantile(bg,.8)-quantile(bg,.35);
         const span=Math.max(65,paper-20);
-        const cutoff=Math.max(9,span*.042,Math.min(20,spread*.65+5));
-        const strongCutoff=Math.max(24,span*.15,cutoff*1.8);
-        let count=0,dark=0,strong=0,contrast=0;
+        const cutoff=Math.max(5,span*.025,Math.min(25,spread*.75+3));
+        const strongCutoff=Math.max(19,span*.115,cutoff*1.9);
+        let count=0,dark=0,strong=0,contrast=0,markedContrast=0;
+        const mask=new Uint8Array(441);
         const sectors=Array.from({length:4},()=>({n:0,dark:0}));
-        for(const [dx,dy,sector] of inkOffsets[b.empty?0:1]){
+        for(const [dx,dy,sector,index] of inkOffsets[b.empty?0:1]){
           const delta=Math.max(0,paper-sample(dx*radius,dy*radius));
           sectors[sector].n++;
-          if(delta>=cutoff){dark++;sectors[sector].dark++;}
+          if(delta>=cutoff){dark++;sectors[sector].dark++;mask[index]=1;markedContrast+=clamp(delta/span);}
           if(delta>=strongCutoff)strong++;
           contrast+=clamp(delta/span);count++;
         }
         const coverage=count?dark/count:0, strongCoverage=count?strong/count:0, meanContrast=count?contrast/count:0;
         const supportedSectors=sectors.filter(v=>v.n&&v.dark/v.n>=.30).length;
-        return {score:.55*coverage+.45*clamp(meanContrast*2.2),coverage,strongCoverage,meanContrast,supportedSectors,paper,total:count,cutoff};
+        // Connected ink is stronger evidence than isolated sensor noise. A
+        // stroke need not cross the centre or cover every quadrant. Multiple
+        // separate strokes and white gaps are allowed.
+        let coherent=0,largest=0;
+        const neighbors=[-21,21,-1,1,-22,-20,20,22];
+        for(let i=0;i<mask.length;i++)if(mask[i]){
+          let adjacent=0;for(const step of neighbors)adjacent+=mask[i+step]||0;
+          if(adjacent>=2)coherent++;
+        }
+        const visited=new Uint8Array(441),stack=[];
+        for(let i=0;i<mask.length;i++)if(mask[i]&&!visited[i]){
+          let area=0;visited[i]=1;stack.push(i);
+          while(stack.length){const k=stack.pop();area++;for(const step of neighbors){const j=k+step;if(mask[j]&&!visited[j]){visited[j]=1;stack.push(j);}}}
+          largest=Math.max(largest,area);
+        }
+        const connected=count?largest/count:0,coherentCoverage=count?coherent/count:0,markMean=dark?markedContrast/dark:0;
+        return {score:.42*coverage+.36*clamp(meanContrast*2.5)+.22*coherentCoverage,coverage,strongCoverage,meanContrast,supportedSectors,paper,total:count,cutoff,spread,connected,coherentCoverage,markMean};
       };
       const measured=L.items.map(item=>({item,raw:item.bubbles.map(b=>{
         const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
         return {choice:b.choice,score:metric.score,metric};
       })}));
-      const markThreshold=.12,lightMarkThreshold=.22,strongMarkThreshold=.39,discriminationMargin=.15;
+      const markThreshold=.045,lightMarkThreshold=.075,strongMarkThreshold=.10,discriminationMargin=.035;
       const noise=0,globalBase=0;
 
       const detected = [];
@@ -745,20 +762,27 @@
         const scores = row.raw.map(x => ({...x,rawScore:x.score})).sort((a,b)=>b.score-a.score);
         const best=scores[0], second=scores[1];
         const margin=best.score-second.score;
-        const hasMark=x=>x.score>=lightMarkThreshold&&x.metric.coverage>=.32&&x.metric.meanContrast>=.035&&x.metric.supportedSectors>=2;
-        const confident=x=>x.score>=strongMarkThreshold&&x.metric.supportedSectors>=3&&(
-          (x.metric.coverage>=.68&&x.metric.meanContrast>=.105)||
-          (x.metric.strongCoverage>=.37&&x.metric.meanContrast>=.16));
+        const plausible=x=>{const m=x.metric;return m.coherentCoverage>=.045&&m.connected>=.035&&m.meanContrast>=.006&&m.markMean>=.028;};
+        const confident=x=>{const m=x.metric;return plausible(x)&&(
+          // Faint but broadly distributed pencil.
+          (m.coherentCoverage>=.34&&m.connected>=.15&&m.markMean>=Math.max(.038,m.cutoff/Math.max(65,m.paper-20)*1.22))||
+          // Incomplete, uneven shading, including separated strokes.
+          (m.coherentCoverage>=.16&&m.connected>=.075&&m.markMean>=.072&&m.meanContrast>=.014)||
+          // A small, darker, coherent mark (roughly a tenth of the writable area).
+          (m.strongCoverage>=.075&&m.coherentCoverage>=.08&&m.connected>=.055&&m.markMean>=.16&&m.meanContrast>=.018)
+        );};
+        const separated=margin>=discriminationMargin&&best.score>=second.score*1.45;
         let answer='',state='blank';
-        if(hasMark(best)&&hasMark(second)){
+        if(confident(best)&&confident(second)){
           state='multiple';
-        }else if(hasMark(best)){
+        }else if(plausible(best)){
           answer=best.choice;
-          // Weak pencil / erasure traces stay tentative. A single convincing
-          // mark needs both substantial coverage and separation from the runner-up.
-          state=confident(best)&&margin>=discriminationMargin?'ok':'low';
-        }else if(best.score>=markThreshold&&best.metric.meanContrast>=.022){
-          answer=margin>=.08?best.choice:'';state='low';
+          // A plausible competing stroke must not be silently discarded.
+          // Very weak stray traces stay in review rather than forcing a letter.
+          const competing=plausible(second)&&second.score>=Math.max(.065,best.score*.25);
+          state=confident(best)&&separated&&!competing?'ok':'low';
+        }else if(best.score>=markThreshold&&best.metric.meanContrast>=.009){
+          answer=separated?best.choice:'';state='low';
         }
         const alignmentConfidence = rowOffsets.get(row.item.number).score;
         if (alignmentConfidence <= .10 || orientationAmbiguous) {

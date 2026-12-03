@@ -2,13 +2,13 @@
    Cache only static app files; never intercept Supabase/API or third-party requests.
    Navigation is network-first, with an informational offline fallback.
 */
-const CACHE_NAME = 'gradedock-shell-production-20261203-adaptive-omr';
+const CACHE_NAME = 'gradedock-shell-production-20261203-sensitive-marks';
 const CACHE_PREFIX = 'gradedock-shell-';
 const SHELL = [
   './offline.html', './manifest.webmanifest', './assets/favicon-32.png',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
   './icons/maskable-512.png', './css/styles.css?v=production-20261203-fixed-camera', './css/pwa.css?v=1',
-  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=production-20261203-written-groups', './js/sheet.js?v=production-20261203-written-groups', './js/excel.js?v=production-20261201', './js/scanner.js?v=production-20261203-adaptive-omr', './js/app.js?v=production-20261203-fixed-camera', './js/designer.js?v=production-20261203-written-groups-v2', './css/designer.css?v=production-20261202-text-boxes', './css/exam-wizard.css?v=production-20261201'
+  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=production-20261203-written-groups', './js/sheet.js?v=production-20261203-written-groups', './js/excel.js?v=production-20261201', './js/scanner.js?v=production-20261203-sensitive-marks', './js/app.js?v=production-20261203-fixed-camera', './js/designer.js?v=production-20261203-written-groups-v2', './css/designer.css?v=production-20261202-text-boxes', './css/exam-wizard.css?v=production-20261201'
 ];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
