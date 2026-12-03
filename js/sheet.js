@@ -41,7 +41,7 @@
   }
   function choicesLabel(exam) {
     const count=(exam?.tf_items || []).length, mc='A–'+String.fromCharCode(64+Number(exam?.choice_count||4));
-    const id=(exam?.id_items || []).length; return [Number(exam?.question_count||40)>count+id ? mc : '', count ? 'T/F' : '', id ? 'Identification' : ''].filter(Boolean).join(' + ');
+    const id=(exam?.id_items || []).length; return [Number(exam?.question_count||40)>count+id ? mc : '', count ? 'T/F' : '', id>(exam?.manual_groups||[]).reduce((n,g)=>n+g.end-g.start+1,0) ? 'Identification' : '', (exam?.manual_groups||[]).some(g=>g.type==='ps')?'Problem Solving':'', (exam?.manual_groups||[]).some(g=>g.type==='essay')?'Essay':''].filter(Boolean).join(' + ');
   }
   function layout(questionCount = 40, choiceCount = 4, tfItems = [], idItems = []) {
     const q = Math.max(1, Number(questionCount || 40));

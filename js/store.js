@@ -152,7 +152,7 @@
     },
 
     async reviseExam(id,copyId,p,keep,layout,keys,expected){
-      const {data,error}=await client.rpc('gradedock_revise_exam',{p_exam_id:id,p_copy_id:copyId,p_title:p.title,p_count:p.question_count,p_choices:p.choice_count,p_tf:p.tf_items,p_id:p.id_items,p_keep:keep,p_layout:layout,p_keys:keys,p_expected:expected});
+      const {data,error}=await client.rpc('gradedock_revise_exam_grouped',{p_exam_id:id,p_copy_id:copyId,p_title:p.title,p_count:p.question_count,p_choices:p.choice_count,p_tf:p.tf_items,p_id:p.id_items,p_keep:keep,p_layout:layout,p_keys:keys,p_expected:expected,p_groups:p.manual_groups||[]});
       if(error)throw error;
       return data;
     },
