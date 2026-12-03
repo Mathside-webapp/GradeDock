@@ -192,24 +192,33 @@
     $$('[data-archive-class]').forEach(b => b.onclick = () => archiveItem('classes', b.dataset.archiveClass));
   }
 
+  const examActionIcons={"edit":"<path d=\"m14 5 5 5M4 20l4.5-1 12-12a2 2 0 0 0-4.5-4.5l-12 12L4 20Z\"/>","design":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M9 3v18M9 9h12M15 9v12\"/>","download":"<path d=\"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4\"/>","key":"<circle cx=\"8\" cy=\"8\" r=\"5\"/><path d=\"m11.5 11.5 9 9M16 16l2-2m1 5 2-2\"/>","scan":"<path d=\"M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 12h18\"/>","archive":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"5\" rx=\"1\"/><path d=\"M5 8v12h14V8m-9 5h4\"/>","delete":"<path d=\"M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7\"/>","pdf":"<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h6\"/>","image":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"8\" cy=\"8\" r=\"1.5\"/><path d=\"m3 17 6-6 4 4 3-3 5 5\"/>"};
+  function examActionIcon(name){return '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+examActionIcons[name]+'</svg>';}
+  function examActionButton(exam,action,icon,label,extra=''){
+    return `<button type="button" class="mini-action exam-icon-action ${extra}" data-${action}="${esc(exam.id)}" title="${esc(label)}" aria-label="${esc(label)}">${examActionIcon(icon)}</button>`;
+  }
+  function chooseAnswerSheetFormat(id){
+    const exam=state.exams.find(e=>e.id===id);if(!exam)return;
+    modal(`<div class="modal-head"><div><h3>Download answer sheet</h3><p>${esc(exam.title)} · Choose your file format.</p></div><button class="icon-btn" data-close-modal aria-label="Close">✕</button></div>
+      <div class="exam-format-options"><button type="button" id="examFormatPdf" class="exam-format-option"><span class="exam-format-icon">${examActionIcon('pdf')}</span><span><strong>PDF document</strong><small>Best for printing at actual size</small></span></button><button type="button" id="examFormatPng" class="exam-format-option"><span class="exam-format-icon">${examActionIcon('image')}</span><span><strong>PNG image</strong><small>Best for sharing or image testing</small></span></button></div>
+      <div class="modal-actions"><button type="button" class="btn btn-soft" data-close-modal>Cancel</button></div>`);
+    $('#examFormatPdf').onclick=()=>{closeModal();downloadSheetPdf(id);};
+    $('#examFormatPng').onclick=()=>{closeModal();downloadSheetPng(id);};
+  }
   function examRow(exam, compact = false) {
     const count = state.results.filter(r => r.exam_id === exam.id).length;
-    const pdfLabel = compact ? '⇩ PDF' : '⇩ Answer Sheet PDF';
-    const pngLabel = compact ? '⇩ PNG' : '⇩ Answer Sheet Image';
-    const keyLabel = compact ? '✎ Key' : '✎ Set / Update Answer Key';
-    const scanLabel = compact ? '⌗ Scan' : '⌗ Scan Papers';
     return `
       <div class="exam-row">
         <div class="exam-icon">${exam.question_count}</div>
         <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)} • ${count} scan${count === 1 ? '' : 's'}</small></div>
-        ${compact ? '' : (isUnfinishedLayoutCopy(exam)?'<span class="muted">Custom layout not saved — open designer</span>':'<span class="muted">Answer sheet available anytime</span>')}
-        <div class="row-actions exam-actions">
-          <button class="mini-action" data-edit-exam="${exam.id}">Edit Exam</button><button class="mini-action" data-design-sheet="${exam.id}">✎ Design Answer Sheet</button>
-          <button class="mini-action sheet-download-action" data-sheet-pdf="${exam.id}" title="Download scanner-ready answer sheet as PDF">${pdfLabel}</button>
-          <button class="mini-action" data-sheet-png="${exam.id}" title="Download scanner-ready answer sheet as PNG image">${pngLabel}</button>
-          <button class="mini-action" data-manage-key="${exam.id}" title="Enter, import, or replace the answer key">${keyLabel}</button>
-          <button class="mini-action" data-scan-exam="${exam.id}" title="Scan this exam">${scanLabel}</button>
-          ${compact ? '' : `<button class="mini-action" data-archive-exam="${exam.id}">Archive</button><button class="mini-action danger-action" data-delete-exam="${exam.id}" title="Delete this exam">Delete</button>`}
+        ${compact ? '' : (isUnfinishedLayoutCopy(exam)?'<span class="muted">Custom layout not saved — open designer</span>':'')}
+        <div class="row-actions exam-actions" role="group" aria-label="Exam actions">
+          ${examActionButton(exam,'edit-exam','edit','Edit exam')}
+          ${examActionButton(exam,'design-sheet','design','Design answer sheet')}
+          ${examActionButton(exam,'download-sheet','download','Download answer sheet (PDF or PNG)','sheet-download-action')}
+          ${examActionButton(exam,'manage-key','key','Set / update answer key')}
+          ${examActionButton(exam,'scan-exam','scan','Scan papers')}
+          ${compact ? '' : examActionButton(exam,'archive-exam','archive','Archive exam')+examActionButton(exam,'delete-exam','delete','Delete exam','danger-action')}
         </div>
       </div>`;
   }
@@ -217,6 +226,7 @@
   function bindExamRowActions() {
     $$('[data-edit-exam]').forEach(b => b.onclick = () => editAvailableExam(b.dataset.editExam));
     $$('[data-design-sheet]').forEach(b => b.onclick = () => openDesigner(b.dataset.designSheet));
+    $$('[data-download-sheet]').forEach(b => b.onclick = () => chooseAnswerSheetFormat(b.dataset.downloadSheet));
     $$('[data-sheet-pdf]').forEach(b => b.onclick = () => downloadSheetPdf(b.dataset.sheetPdf));
     $$('[data-sheet-png]').forEach(b => b.onclick = () => downloadSheetPng(b.dataset.sheetPng));
     $$('[data-manage-key]').forEach(b => b.onclick = () => manageExamKey(b.dataset.manageKey));
