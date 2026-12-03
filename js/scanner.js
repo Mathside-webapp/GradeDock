@@ -683,6 +683,13 @@
       // return the other rows for review rather than throwing away the sheet.
       const layoutUncertain = alignedRows < Math.ceil(L.items.length * .70);
 
+      // Use local blue chroma as additional ink evidence, not a global color cutoff.
+      const blueAtSource=(x,y)=>{
+        x=clamp(x,0,canvas.width-1);y=clamp(y,0,canvas.height-1);
+        const x0=Math.floor(x),y0=Math.floor(y),x1=Math.min(canvas.width-1,x0+1),y1=Math.min(canvas.height-1,y0+1),tx=x-x0,ty=y-y0;
+        const at=(xx,yy)=>{const i=(yy*canvas.width+xx)*4;return rawPix[i+2]-(rawPix[i]+rawPix[i+1])*.5;};
+        return (at(x0,y0)*(1-tx)+at(x1,y0)*tx)*(1-ty)+(at(x0,y1)*(1-tx)+at(x1,y1)*tx)*ty;
+      };
       // Measure raw ink against the local paper, not a global black/white
       // cutoff. The printed outline and any inside letter are excluded.
       const inkOffsets=[true,false].map(empty=>{const pts=[];for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
@@ -692,25 +699,31 @@
       const bubbleInk=(cx,cy,offset,b)=>{
         const radius=b.r||12, sample=(dx,dy)=>{
           const p=mapCanonical(cx+offset.x+dx,cy+offset.y+dy);
-          return grayAtSource(p.x,p.y,rawPix);
+          return [grayAtSource(p.x,p.y,rawPix),blueAtSource(p.x,p.y)];
         };
         // Opposite pairs provide a robust local background even under a
         // lighting gradient. Skip the top/bottom centre where labels occur.
-        const bg=[];
+        const bg=[],bgBlue=[];
         for(let k=0;k<24;k++){
           const [co,si]=ringDirections[k];
           if(Math.abs(co)<.35)continue;
-          bg.push(sample((radius+5)*co,(radius+5)*si));
+          const [gray,blue]=sample((radius+5)*co,(radius+5)*si);bg.push(gray);bgBlue.push(blue);
         }
         const paper=quantile(bg,.55), spread=quantile(bg,.8)-quantile(bg,.35);
         const span=Math.max(65,paper-20);
+        const paperBlue=quantile(bgBlue,.5),blueSpread=quantile(bgBlue,.8)-quantile(bgBlue,.2),blueCutoff=Math.max(12,blueSpread*1.25+7);
         const cutoff=Math.max(5,span*.025,Math.min(25,spread*.75+3));
         const strongCutoff=Math.max(19,span*.115,cutoff*1.9);
-        let count=0,dark=0,strong=0,contrast=0,markedContrast=0;
+        let count=0,dark=0,strong=0,contrast=0,markedContrast=0,blueCount=0,blueStrong=0;
         const mask=new Uint8Array(441);
         const sectors=Array.from({length:4},()=>({n:0,dark:0}));
         for(const [dx,dy,sector,index] of inkOffsets[b.empty?0:1]){
-          const delta=Math.max(0,paper-sample(dx*radius,dy*radius));
+          const [gray,blue]=sample(dx*radius,dy*radius);
+          const blueDelta=Math.max(0,blue-paperBlue);
+          // A blue color cast on the paper alone is not a mark.
+          const colored=blueDelta>=blueCutoff&&paper-gray>=Math.max(3,span*.012);
+          if(colored){blueCount++;if(blueDelta>=Math.max(24,blueCutoff*1.6))blueStrong++;}
+          const delta=Math.max(0,paper-gray,colored?blueDelta*.85:0);
           sectors[sector].n++;
           if(delta>=cutoff){dark++;sectors[sector].dark++;mask[index]=1;markedContrast+=clamp(delta/span);}
           if(delta>=strongCutoff)strong++;
@@ -734,7 +747,8 @@
           largest=Math.max(largest,area);
         }
         const connected=count?largest/count:0,coherentCoverage=count?coherent/count:0,markMean=dark?markedContrast/dark:0;
-        return {score:.42*coverage+.36*clamp(meanContrast*2.5)+.22*coherentCoverage,coverage,strongCoverage,meanContrast,supportedSectors,paper,total:count,cutoff,spread,connected,coherentCoverage,markMean};
+        const blueCoverage=count?blueCount/count:0,blueStrongCoverage=count?blueStrong/count:0;
+        return {score:.42*coverage+.36*clamp(meanContrast*2.5)+.22*coherentCoverage,coverage,strongCoverage,meanContrast,supportedSectors,paper,total:count,cutoff,spread,connected,coherentCoverage,markMean,blueCoverage,blueStrongCoverage};
       };
       const measured=L.items.map(item=>({item,raw:item.bubbles.map(b=>{
         const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
@@ -764,6 +778,8 @@
         const margin=best.score-second.score;
         const plausible=x=>{const m=x.metric;return m.coherentCoverage>=.045&&m.connected>=.035&&m.meanContrast>=.006&&m.markMean>=.028;};
         const confident=x=>{const m=x.metric;return plausible(x)&&(
+          // Partial blue ballpoint fills and white gaps are accepted.
+          (m.blueCoverage>=.18&&m.blueStrongCoverage>=.08&&m.coherentCoverage>=.14&&m.connected>=.075)||
           // Faint but broadly distributed pencil.
           (m.coherentCoverage>=.34&&m.connected>=.15&&m.markMean>=Math.max(.038,m.cutoff/Math.max(65,m.paper-20)*1.22))||
           // Incomplete, uneven shading, including separated strokes.
