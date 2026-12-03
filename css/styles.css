@@ -212,14 +212,14 @@
 
 /* GradeDock v3.13 — restored guide + optional orientation toggle */
 .camera-stage.camera-landscape{aspect-ratio:4/3!important;width:100%!important;max-width:100%!important;}
-.camera-stage.camera-portrait{aspect-ratio:3/4!important;width:min(100%,480px)!important;max-width:480px!important;margin-inline:auto!important;}
-.camera-stage.camera-portrait video,.camera-stage.camera-landscape video{width:100%!important;height:100%!important;object-fit:cover!important;}
-.camera-stage.camera-portrait .camera-guide,.camera-stage.camera-landscape .camera-guide{inset:7%!important;}
+
+.camera-stage.camera-landscape video{width:100%!important;height:100%!important;object-fit:cover!important;}
+.camera-stage.camera-landscape .camera-guide{inset:7%!important;}
 @media(max-width:760px){
   .camera-actions{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:7px!important;}
-  .camera-actions #startCameraBtn,.camera-actions #switchCameraBtn,.camera-actions #cameraOrientationBtn{width:100%!important;min-width:0!important;padding:8px 5px!important;font-size:10px!important;}
+  .camera-actions #startCameraBtn,.camera-actions #switchCameraBtn{width:100%!important;min-width:0!important;padding:8px 5px!important;font-size:10px!important;}
   .camera-actions #captureBtn{grid-column:1/-1!important;width:100%!important;margin:0!important;min-height:44px!important;font-size:12px!important;}
-  .camera-stage.camera-portrait{width:min(100%,calc(56dvh * .75))!important;max-width:100%!important;}
+  
 }
 
 /* =====================================================================
@@ -631,7 +631,6 @@
   100%{opacity:0;transform:translateY(-5px)}
 }
 .camera-stage #cameraVideo,
-.camera-stage.camera-portrait #cameraVideo,
 .camera-stage.camera-landscape #cameraVideo{
   object-fit:contain!important; /* Never crop a paper corner from the live preview. */
 }
@@ -783,3 +782,7 @@ body.gd-camera-fullview-active{overflow:hidden!important;overscroll-behavior:non
 
 /* Saved-sheet confirmation: native modal focus handling, custom GradeDock appearance. */
 .gd-sheet-confirm{padding:0;border:1px solid #e0e7f1;border-radius:18px;width:min(440px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;background:#fff;color:var(--ink);box-shadow:0 24px 80px #0f172a40}.gd-sheet-confirm::backdrop{background:rgba(15,23,42,.48)}.gd-sheet-confirm-content{position:relative;padding:24px;display:grid;gap:12px}.gd-sheet-confirm-icon{width:46px;height:46px;display:grid;place-items:center;border-radius:12px;background:var(--blueSoft);color:var(--blue)}.gd-sheet-confirm-close{position:absolute;right:16px;top:16px}.gd-sheet-confirm h3{font-size:20px;line-height:1.3;margin:0}.gd-sheet-confirm p{font-size:13px;line-height:1.55;color:var(--muted);margin:0}.gd-sheet-confirm-note{padding:13px 14px;background:#f5f7fb;border:1px solid #e3e8f1;border-radius:10px}.gd-sheet-confirm-note strong{font-size:13px;display:block;margin-bottom:4px}.gd-sheet-confirm-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:6px}.gd-sheet-confirm-actions .btn{min-height:42px}.gd-sheet-confirm button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}@media(max-width:480px){.gd-sheet-confirm-content{padding:20px}.gd-sheet-confirm-actions .btn{flex:1;padding-inline:8px}}
+
+/* Fixed wide camera view: preserve the entire uncropped camera frame. */
+.camera-stage.camera-landscape{aspect-ratio:4/3!important;width:100%!important;max-width:100%!important;}
+.camera-stage.camera-landscape #cameraVideo{object-fit:contain!important;object-position:center!important;}

@@ -1960,47 +1960,6 @@
     $('#cameraTab').onclick = () => switchScanMode('camera');
     $('#uploadTab').onclick = () => switchScanMode('upload');
 
-    const syncCameraOrientationUI = () => {
-      const orientation = window.GradeDockScanner?.orientation === 'portrait' ? 'portrait' : 'landscape';
-      const stage = $('.camera-stage');
-      const button = $('#cameraOrientationBtn');
-      stage?.classList.toggle('camera-portrait', orientation === 'portrait');
-      stage?.classList.toggle('camera-landscape', orientation === 'landscape');
-      if (button) {
-        button.textContent = orientation === 'portrait' ? '↕ Portrait' : '↔ Landscape';
-        button.setAttribute('aria-pressed', orientation === 'portrait' ? 'true' : 'false');
-        button.title = orientation === 'portrait' ? 'Switch camera view to landscape' : 'Switch camera view to portrait';
-      }
-    };
-    window.GradeDockScanner?.setOrientation?.('portrait');
-    syncCameraOrientationUI();
-
-    $('#cameraOrientationBtn').onclick = async () => {
-      if (!requireScanContext()) return;
-      const video = $('#cameraVideo');
-      const wasRunning = Boolean(window.GradeDockScanner?.stream);
-      const orientation = window.GradeDockScanner.toggleOrientation();
-      syncCameraOrientationUI();
-      $('#scanStatusText').textContent = `${orientation === 'portrait' ? 'Portrait' : 'Landscape'} view selected.`;
-      if (!wasRunning) return;
-      const button = $('#cameraOrientationBtn');
-      button.disabled = true;
-      try {
-        await window.GradeDockScanner.startCamera(video);
-        $('#cameraPlaceholder').classList.add('hidden');
-        $('#captureBtn').disabled = false;
-        startCameraAssist();
-        $('#scanStatusText').textContent = `${orientation === 'portrait' ? 'Portrait' : 'Landscape'} camera ready. Follow the live scanning message below the camera.`;
-      } catch (err) {
-        stopCameraAssist();
-        $('#captureBtn').disabled = true;
-        $('#scanStatusText').textContent = err.message;
-        toast(err.message, 'warn');
-      } finally {
-        button.disabled = false;
-      }
-    };
-
     $('#startCameraBtn').onclick = async () => {
       const context = requireScanContext();
       if (!context) return;

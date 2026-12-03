@@ -2,7 +2,6 @@
   const Scanner = {
     stream: null,
     facingMode: 'environment',
-    orientation: 'portrait',
 
     async startCamera(video) {
       this.stopCamera(video);
@@ -12,11 +11,10 @@
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Camera not supported here. Use Take photo instead or Upload image.');
       }
-      const portrait = this.orientation === 'portrait';
       const preferred = {audio:false, video:{
         facingMode:{ideal:this.facingMode},
-        width:{ideal:portrait ? 1440 : 1920},
-        height:{ideal:portrait ? 1920 : 1440},
+        width:{ideal:1920},
+        height:{ideal:1440},
         frameRate:{ideal:24,max:30}
       }};
       try {
@@ -81,15 +79,6 @@
     async switchCamera(video) {
       this.facingMode = this.facingMode === 'environment' ? 'user' : 'environment';
       return this.startCamera(video);
-    },
-
-    setOrientation(value) {
-      this.orientation = value === 'portrait' ? 'portrait' : 'landscape';
-      return this.orientation;
-    },
-
-    toggleOrientation() {
-      return this.setOrientation(this.orientation === 'portrait' ? 'landscape' : 'portrait');
     },
 
     inspectFrame(video) {
