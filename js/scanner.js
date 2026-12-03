@@ -532,23 +532,12 @@
         const tx = x - x0, ty = y - y0;
         const g = (xx, yy) => {
           const i = (yy * canvas.width + xx) * 4;
-          return pixelData[i] * .299 + pixelData[i + 1] * .587 + pixelData[i + 2] * .114;
+          return pixelData===pix?pixelData[i]:pixelData[i]*.299+pixelData[i+1]*.587+pixelData[i+2]*.114;
         };
         const a = g(x0,y0) * (1-tx) + g(x1,y0) * tx;
         const b = g(x0,y1) * (1-tx) + g(x1,y1) * tx;
         return a * (1-ty) + b * ty;
       };
-      // Estimate paper brightness from the captured page. We use a high quantile,
-      // not a fixed 255, so shadows and slightly gray paper do not destroy the
-      // contrast calculations.
-      const pageBrightnessSamples = [];
-      for (let y = 0; y < canvas.height; y += Math.max(10, Math.floor(canvas.height / 55))) {
-        for (let x = 0; x < canvas.width; x += Math.max(10, Math.floor(canvas.width / 45))) {
-          pageBrightnessSamples.push(grayAtSource(x, y));
-        }
-      }
-      const pagePaper = Math.max(120, quantile(pageBrightnessSamples, .82));
-
       // Registration squares are symmetric: they locate the sheet, but do not
       // establish its reading direction. Compare the actual *printed layout*
       // across all 8 orientations; no OCR, tiny number decoding or answer-key
@@ -647,17 +636,14 @@
       const rowOffsets = new Map();
       const bubbleOffsets = new Map();
       let alignedRows = 0;
+      const ringDirections=Array.from({length:24},(_,k)=>[Math.cos(k*Math.PI/12),Math.sin(k*Math.PI/12)]);
       const ringFit=(b,ox,oy)=>{
-        let sum=0;
-        for(let k=0;k<24;k++){
-          const angle=k*Math.PI/12;
-          const sample=radius=>{
-            const p=mapCanonical(b.x+ox+Math.cos(angle)*radius,b.y+oy+Math.sin(angle)*radius);
-            return grayAtSource(p.x,p.y);
-          };
-          sum+=(sample((b.r||12)+4)-sample(b.r||12))/255;
+        let sum=0;const cx=b.x+ox,cy=b.y+oy,r=b.r||12;
+        for(const [co,si] of ringDirections){
+          const inner=mapCanonical(cx+co*r,cy+si*r),outer=mapCanonical(cx+co*(r+4),cy+si*(r+4));
+          sum+=(grayAtSource(outer.x,outer.y)-grayAtSource(inner.x,inner.y));
         }
-        return sum/24;
+        return sum/(24*255);
       };
       // Paper curl can move a row more than a few pixels after a four-corner
       // warp. Search less than half a row/choice spacing, then refine each ring.
@@ -670,17 +656,24 @@
           const score=median(item.bubbles.map(b=>ringFit(b,ox,oy)))-.00002*(ox*ox+oy*oy);
           if(score>best.score)best={score,x:ox,y:oy};
         };
-        for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=L.custom?-4:-16;ox<=(L.custom?4:16);ox+=2)evaluate(ox,oy);
-        const coarse={...best};
-        for(let oy=coarse.y-1;oy<=coarse.y+1;oy++)for(let ox=coarse.x-1;ox<=coarse.x+1;ox++)evaluate(ox,oy);
+        // On a well-aligned sheet the local 3x3 fit is enough. Full search is
+        // retained for weak rings, paper curl and camera perspective errors.
+        for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)evaluate(ox,oy);
+        if(best.score<.48){
+          for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=L.custom?-4:-16;ox<=(L.custom?4:16);ox+=2)evaluate(ox,oy);
+          const coarse={...best};
+          for(let oy=coarse.y-1;oy<=coarse.y+1;oy++)for(let ox=coarse.x-1;ox<=coarse.x+1;ox++)evaluate(ox,oy);
+        }
         rowOffsets.set(item.number,best);
         if(best.score>.10)alignedRows++;
         for(const bubble of item.bubbles){
           let fit={score:-Infinity,x:best.x,y:best.y};
-          for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+          const refine=(limit,skipInner=false)=>{for(let dy=-limit;dy<=limit;dy++)for(let dx=-limit;dx<=limit;dx++){
+            if(skipInner&&Math.abs(dx)<=1&&Math.abs(dy)<=1)continue;
             const score=ringFit(bubble,best.x+dx,best.y+dy)-.001*(dx*dx+dy*dy);
             if(score>fit.score)fit={score,x:best.x+dx,y:best.y+dy};
-          }
+          }};
+          refine(1);if(fit.score<.48)refine(3,true);
           bubbleOffsets.set(bubble,fit);
         }
       }
@@ -690,47 +683,48 @@
       // return the other rows for review rather than throwing away the sheet.
       const layoutUncertain = alignedRows < Math.ceil(L.items.length * .70);
 
-      const bubbleInk = (cx, cy, offset, b) => {
-        const radius=b.r||12, ratio=radius/12;
-        const sample = (dx,dy) => {
-          const p = mapCanonical(cx + offset.x + dx, cy + offset.y + dy);
-          return grayAtSource(p.x, p.y, rawPix);
+      // Measure raw ink against the local paper, not a global black/white
+      // cutoff. The printed outline and any inside letter are excluded.
+      const inkOffsets=[true,false].map(empty=>{const pts=[];for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
+        if(dx*dx+dy*dy>81||(!empty&&Math.abs(dx)<=5.5&&Math.abs(dy)<=7.5))continue;
+        pts.push([dx/12,dy/12,(dy>=0?2:0)+(dx>=0?1:0)]);
+      }return pts;});
+      const bubbleInk=(cx,cy,offset,b)=>{
+        const radius=b.r||12, sample=(dx,dy)=>{
+          const p=mapCanonical(cx+offset.x+dx,cy+offset.y+dy);
+          return grayAtSource(p.x,p.y,rawPix);
         };
-        const bg = [];
-        for (let k=0;k<32;k++) {
-          const angle=k*Math.PI/16;
-          bg.push(sample((radius+5)*Math.cos(angle),(radius+5)*Math.sin(angle)));
+        // Opposite pairs provide a robust local background even under a
+        // lighting gradient. Skip the top/bottom centre where labels occur.
+        const bg=[];
+        for(let k=0;k<24;k++){
+          const [co,si]=ringDirections[k];
+          if(Math.abs(co)<.35)continue;
+          bg.push(sample((radius+5)*co,(radius+5)*si));
         }
-        const paper = quantile(bg,.75);
-        const span = Math.max(60,paper-25);
-        let count=0, dark=0, contrast=0;
+        const paper=quantile(bg,.55), spread=quantile(bg,.8)-quantile(bg,.35);
+        const span=Math.max(65,paper-20);
+        const cutoff=Math.max(9,span*.042,Math.min(20,spread*.65+5));
+        const strongCutoff=Math.max(24,span*.15,cutoff*1.8);
+        let count=0,dark=0,strong=0,contrast=0;
         const sectors=Array.from({length:4},()=>({n:0,dark:0}));
-        // Use identical writable areas for A through E. Exclude the entire
-        // printed-letter rectangle (PDF/PNG/browser fonts differ), plus the
-        // circle boundary. Do not hunt for the darkest neighbouring pixels.
-        for(let dy=-9;dy<=9;dy++) for(let dx=-9;dx<=9;dx++) {
-          if(dx*dx+dy*dy>90.25 || (!b.empty && Math.abs(dx)<=5.5 && Math.abs(dy)<=7.5)) continue;
-          const delta=Math.max(0,paper-sample(dx*ratio,dy*ratio));
-          const marked=delta>Math.max(22,span*.14);
-          const sector=(dy>=0?2:0)+(dx>=0?1:0);
+        for(const [dx,dy,sector] of inkOffsets[b.empty?0:1]){
+          const delta=Math.max(0,paper-sample(dx*radius,dy*radius));
           sectors[sector].n++;
-          if(marked){dark++;sectors[sector].dark++;}
-          contrast+=clamp(delta/span);
-          count++;
+          if(delta>=cutoff){dark++;sectors[sector].dark++;}
+          if(delta>=strongCutoff)strong++;
+          contrast+=clamp(delta/span);count++;
         }
-        const coverage=count?dark/count:0;
-        const meanContrast=count?contrast/count:0;
-        const supportedSectors=sectors.filter(s=>s.n && s.dark/s.n>=.30).length;
-        return {score:.70*coverage+.30*meanContrast, coverage, meanContrast,
-          supportedSectors, paper, total:count};
+        const coverage=count?dark/count:0, strongCoverage=count?strong/count:0, meanContrast=count?contrast/count:0;
+        const supportedSectors=sectors.filter(v=>v.n&&v.dark/v.n>=.30).length;
+        return {score:.55*coverage+.45*clamp(meanContrast*2.2),coverage,strongCoverage,meanContrast,supportedSectors,paper,total:count,cutoff};
       };
       const measured=L.items.map(item=>({item,raw:item.bubbles.map(b=>{
         const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
         return {choice:b.choice,score:metric.score,metric};
       })}));
-      const markThreshold=.16, lightMarkThreshold=.24, strongMarkThreshold=.40;
-      const discriminationMargin=.14;
-      const noise=0, globalBase=0;
+      const markThreshold=.12,lightMarkThreshold=.22,strongMarkThreshold=.39,discriminationMargin=.15;
+      const noise=0,globalBase=0;
 
       const detected = [];
       let uncertain = 0, correct = 0;
@@ -751,19 +745,20 @@
         const scores = row.raw.map(x => ({...x,rawScore:x.score})).sort((a,b)=>b.score-a.score);
         const best=scores[0], second=scores[1];
         const margin=best.score-second.score;
-        const hasMark = x => x.score>=lightMarkThreshold &&
-          x.metric.coverage>=.30 && x.metric.supportedSectors>=2;
-        let answer='', state='blank';
-        if (hasMark(best) && hasMark(second)) {
-          // Two marks remain unresolved even if one is darker. Never choose
-          // an answer based on the answer key or silently pick the darkest.
+        const hasMark=x=>x.score>=lightMarkThreshold&&x.metric.coverage>=.32&&x.metric.meanContrast>=.035&&x.metric.supportedSectors>=2;
+        const confident=x=>x.score>=strongMarkThreshold&&x.metric.supportedSectors>=3&&(
+          (x.metric.coverage>=.68&&x.metric.meanContrast>=.105)||
+          (x.metric.strongCoverage>=.37&&x.metric.meanContrast>=.16));
+        let answer='',state='blank';
+        if(hasMark(best)&&hasMark(second)){
           state='multiple';
-        } else if (hasMark(best)) {
+        }else if(hasMark(best)){
           answer=best.choice;
-          state=best.score>=strongMarkThreshold && margin>=discriminationMargin &&
-            best.metric.coverage>=.50 && best.metric.supportedSectors>=3 ? 'ok' : 'low';
-        } else if (best.score>=markThreshold) {
-          state='low';
+          // Weak pencil / erasure traces stay tentative. A single convincing
+          // mark needs both substantial coverage and separation from the runner-up.
+          state=confident(best)&&margin>=discriminationMargin?'ok':'low';
+        }else if(best.score>=markThreshold&&best.metric.meanContrast>=.022){
+          answer=margin>=.08?best.choice:'';state='low';
         }
         const alignmentConfidence = rowOffsets.get(row.item.number).score;
         if (alignmentConfidence <= .10 || orientationAmbiguous) {
