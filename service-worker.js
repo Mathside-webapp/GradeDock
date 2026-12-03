@@ -2,13 +2,13 @@
    Cache only static app files; never intercept Supabase/API or third-party requests.
    Navigation is network-first, with an informational offline fallback.
 */
-const CACHE_NAME = 'gradedock-shell-production-20261203-exam-revision-safe';
+const CACHE_NAME = 'gradedock-shell-production-20261203-exam-editor-fix';
 const CACHE_PREFIX = 'gradedock-shell-';
 const SHELL = [
   './offline.html', './manifest.webmanifest', './assets/favicon-32.png',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
   './icons/maskable-512.png', './css/styles.css?v=production-20261201', './css/pwa.css?v=1',
-  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=production-20261203-exam-revision', './js/sheet.js?v=production-20261201', './js/excel.js?v=production-20261201', './js/scanner.js?v=production-20261201-edit-headers', './js/app.js?v=production-20261203-exam-revision-safe', './js/designer.js?v=production-20261202-unlimited-text', './css/designer.css?v=production-20261202-text-boxes', './css/exam-wizard.css?v=production-20261201'
+  './js/pwa.js?v=1', './js/item-analysis.js?v=1', './js/store.js?v=production-20261203-exam-revision', './js/sheet.js?v=production-20261201', './js/excel.js?v=production-20261201', './js/scanner.js?v=production-20261201-edit-headers', './js/app.js?v=production-20261203-exam-editor-fix', './js/designer.js?v=production-20261202-unlimited-text', './css/designer.css?v=production-20261202-text-boxes', './css/exam-wizard.css?v=production-20261201'
 ];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -37,7 +37,7 @@ self.addEventListener('fetch', event => {
   if(req.mode==='navigate') {
     event.respondWith((async()=>{
       try {
-        const res = await fetch(req);
+        const res = await fetch(req,{cache:'no-store'});
         if(res.ok) return res;
       } catch(_) { /* Offline */ }
       return (await caches.match('./offline.html')) || Response.error();
@@ -49,7 +49,7 @@ self.addEventListener('fetch', event => {
   if(!/\.(?:js|css|png|jpe?g|webp|svg|ico|webmanifest)$/i.test(url.pathname)) return;
   event.respondWith((async()=>{
     try {
-      const fresh=await fetch(req);
+      const fresh=await fetch(req,{cache:'no-cache'});
       if(fresh.ok){
         const cache=await caches.open(CACHE_NAME);
         cache.put(req,fresh.clone());

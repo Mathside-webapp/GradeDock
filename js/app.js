@@ -32,7 +32,7 @@
     results: 'Review scores organized by section/class',
     analytics: 'See performance patterns across assessments',
     archives: 'Archived classes and exams can be restored anytime',
-    settings: 'Profile, connection, and scanning preferences'
+    settings: 'Profile, connection, and app preferences'
   };
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({
@@ -133,7 +133,7 @@
     $('#userAvatar').textContent = (u.full_name || 'T')[0].toUpperCase();
     $('#welcomeTitle').textContent = `Good day, ${(u.full_name || 'Teacher').split(' ')[0]}.`;
     const modeBadge = $('#modeBadge');
-    if (modeBadge) modeBadge.textContent = 'GradeDock';
+    if (modeBadge) modeBadge.textContent = 'GradeDock · Exam editor v2';
     renderDashboard();
     renderClasses();
     renderExams();
@@ -215,8 +215,8 @@
   }
 
   function bindExamRowActions() {
-    $('[data-edit-exam]').forEach(b => b.onclick = () => editAvailableExam(b.dataset.editExam));
-    $('[data-design-sheet]').forEach(b => b.onclick = () => openDesigner(b.dataset.designSheet));
+    $$('[data-edit-exam]').forEach(b => b.onclick = () => editAvailableExam(b.dataset.editExam));
+    $$('[data-design-sheet]').forEach(b => b.onclick = () => openDesigner(b.dataset.designSheet));
     $$('[data-sheet-pdf]').forEach(b => b.onclick = () => downloadSheetPdf(b.dataset.sheetPdf));
     $$('[data-sheet-png]').forEach(b => b.onclick = () => downloadSheetPng(b.dataset.sheetPng));
     $$('[data-manage-key]').forEach(b => b.onclick = () => manageExamKey(b.dataset.manageKey));
@@ -311,11 +311,11 @@
         const updateNote=()=>{const p=payload(),old=physicalExam(original),n=fields.filter((_,i)=>!samePrintedItem(old,p,i+1)).length;$('#revNote').textContent=keep?n+' item(s) require manual checking on the saved sheet. Blank answer keys can be completed later.':'All questions will use the new layout. Print the new sheet before scanning.';$('#revSave').textContent=keep?'Save changes':'Design new sheet';};
         $('#revTitle').oninput=e=>title=e.target.value;
         $('#revChoices').onchange=e=>{choices=+e.target.value;fields.forEach(f=>{if(f.type==='mc'&&!choicesFor(f).includes(f.key))f.key='';});render();};
-        $('[data-rev-type]').forEach(e=>e.onchange=()=>{const f=fields[+e.dataset.revType];f.type=e.value;f.key='';render();});
-        $('[data-rev-key]').forEach(e=>e.oninput=()=>fields[+e.dataset.revKey].key=e.value);
-        $('[data-rev-remove]').forEach(e=>e.onclick=()=>{if(fields.length>5&&+e.dataset.revRemove===fields.length-1&&confirm('Remove the last item? Other printed question numbers will remain unchanged.')){fields.pop();render();}});
+        $$('[data-rev-type]').forEach(e=>e.onchange=()=>{const f=fields[+e.dataset.revType];f.type=e.value;f.key='';render();});
+        $$('[data-rev-key]').forEach(e=>e.oninput=()=>fields[+e.dataset.revKey].key=e.value);
+        $$('[data-rev-remove]').forEach(e=>e.onclick=()=>{if(fields.length>5&&+e.dataset.revRemove===fields.length-1&&confirm('Remove the last item? Other printed question numbers will remain unchanged.')){fields.pop();render();}});
         $('#revAdd').onclick=()=>{const n=Math.max(1,Math.min(50-fields.length,Math.floor(Number($('#revAddCount').value)||1)));if(fields.length+n>50)return;for(let i=0;i<n;i++)fields.push({type:$('#revAddType').value,key:''});render();};
-        $('[name="revSheet"]').forEach(e=>e.onchange=()=>{keep=e.value==='keep';updateNote();});
+        $$('[name="revSheet"]').forEach(e=>e.onchange=()=>{keep=e.value==='keep';updateNote();});
         $('#revSave').onclick=async()=>{if(busy)return;if(!valid()){$('#revError').textContent='Enter a title and valid question types and keys (5–50 items).';return;}if(keep){const p=payload(),old=physicalExam(original);const changed=fields.some((_,i)=>!samePrintedItem(old,p,i+1));if(changed&&!confirm('Keep the original printed sheet? Verify that unchanged item numbers still match the paper. Changed or added items require manual grading.'))return;$('#revSave').disabled=true;try{await saveRevision(null);}catch(err){$('#revError').textContent=Store.friendlyError(err);$('#revSave').disabled=false;}}else{const p={...payload(),id:original.id};const design=D.defaults(p);D.open(p,{draft:design,save:async d=>{await saveRevision(d);},close:()=>{}});}};
         updateNote();
       }render();
