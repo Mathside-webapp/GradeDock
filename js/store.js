@@ -151,6 +151,12 @@
       return data;
     },
 
+    async reviseExam(id,copyId,p,keep,layout,keys,expected){
+      const {data,error}=await client.rpc('gradedock_revise_exam',{p_exam_id:id,p_copy_id:copyId,p_title:p.title,p_count:p.question_count,p_choices:p.choice_count,p_tf:p.tf_items,p_id:p.id_items,p_keep:keep,p_layout:layout,p_keys:keys,p_expected:expected});
+      if(error)throw error;
+      return data;
+    },
+
     async createExam(payload, key = []) {
       const completeKey = Array.isArray(key)
         && key.length === Number(payload.question_count)
@@ -217,7 +223,7 @@
         .eq('exam_id', examId)
         .order('question_number');
       if (error) throw error;
-      return data.map(x => x.correct_answer);
+      const key=[];for(const row of data)key[Number(row.question_number)-1]=row.correct_answer;return Array.from(key,x=>x||'');
     },
 
     async results() {
@@ -306,13 +312,7 @@
       
 
       const s = await this.session();
-      let scan_path = null;
-      if (imageBlob && localStorage.getItem('gradedock_store_scans') === '1') {
-        const file = `${s.user.id}/${payload.exam_id}/${Date.now()}.jpg`;
-        const upload = await client.storage.from(cfg.storageBucket || 'gradedock-scans')
-          .upload(file, imageBlob, { contentType: 'image/jpeg', upsert: false });
-        if (!upload.error) scan_path = file;
-      }
+      const scan_path = null; // Scan images remain in browser memory only.
 
       const { data: row, error } = await client.from('results')
         .insert({ ...payload, teacher_id: s.user.id, scan_path })
@@ -327,7 +327,7 @@
         correct_answer: a.key || null,
         is_correct: a.isCorrect,
         status: a.state,
-        crop: localStorage.getItem('gradedock_store_scans') === '1' && a.identification && typeof a.crop === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(a.crop) && a.crop.length <= 2000000 ? a.crop : null
+        crop: null
       }));
       const q = await client.from('result_answers').insert(answerRows);
       if (q.error) throw q.error;

@@ -133,7 +133,7 @@
     $('#userAvatar').textContent = (u.full_name || 'T')[0].toUpperCase();
     $('#welcomeTitle').textContent = `Good day, ${(u.full_name || 'Teacher').split(' ')[0]}.`;
     const modeBadge = $('#modeBadge');
-    if (modeBadge) modeBadge.textContent = 'Phone camera test · local only';
+    if (modeBadge) modeBadge.textContent = 'GradeDock';
     renderDashboard();
     renderClasses();
     renderExams();
@@ -204,7 +204,7 @@
         <div class="exam-main"><strong>${esc(exam.title)}</strong><small>${exam.question_count} items • ${window.GradeDockSheet.choicesLabel(exam)} • ${count} scan${count === 1 ? '' : 's'}</small></div>
         ${compact ? '' : (isUnfinishedLayoutCopy(exam)?'<span class="muted">Custom layout not saved — open designer</span>':'<span class="muted">Answer sheet available anytime</span>')}
         <div class="row-actions exam-actions">
-          <button class="mini-action" data-design-sheet="${exam.id}">✎ Design Answer Sheet</button>
+          <button class="mini-action" data-edit-exam="${exam.id}">Edit Exam</button><button class="mini-action" data-design-sheet="${exam.id}">✎ Design Answer Sheet</button>
           <button class="mini-action sheet-download-action" data-sheet-pdf="${exam.id}" title="Download scanner-ready answer sheet as PDF">${pdfLabel}</button>
           <button class="mini-action" data-sheet-png="${exam.id}" title="Download scanner-ready answer sheet as PNG image">${pngLabel}</button>
           <button class="mini-action" data-manage-key="${exam.id}" title="Enter, import, or replace the answer key">${keyLabel}</button>
@@ -215,7 +215,8 @@
   }
 
   function bindExamRowActions() {
-    $$('[data-design-sheet]').forEach(b => b.onclick = () => openDesigner(b.dataset.designSheet));
+    $('[data-edit-exam]').forEach(b => b.onclick = () => editAvailableExam(b.dataset.editExam));
+    $('[data-design-sheet]').forEach(b => b.onclick = () => openDesigner(b.dataset.designSheet));
     $$('[data-sheet-pdf]').forEach(b => b.onclick = () => downloadSheetPdf(b.dataset.sheetPdf));
     $$('[data-sheet-png]').forEach(b => b.onclick = () => downloadSheetPng(b.dataset.sheetPng));
     $$('[data-manage-key]').forEach(b => b.onclick = () => manageExamKey(b.dataset.manageKey));
@@ -267,8 +268,61 @@
       close:()=>{}
     });
   }
+  function physicalExam(exam){return exam.printed_exam?{...exam,...exam.printed_exam,sheet_layout:exam.sheet_layout}:exam;}
+  function itemType(exam,n){return (exam.id_items||[]).map(Number).includes(n)?'id':(exam.tf_items||[]).map(Number).includes(n)?'tf':'mc';}
+  function samePrintedItem(printed,exam,n){return n<=Number(printed.question_count)&&itemType(printed,n)===itemType(exam,n)&&JSON.stringify(window.GradeDockSheet.choicesFor(printed,n))===JSON.stringify(window.GradeDockSheet.choicesFor(exam,n));}
+  function mergePrintedScan(result,printed,exam,key){
+    if(!exam.printed_exam)return result;
+    const detected=new Map(result.answers.map(a=>[Number(a.question),a]));
+    const answers=Array.from({length:Number(exam.question_count)},(_,i)=>{const n=i+1,old=detected.get(n);if(old&&samePrintedItem(printed,exam,n))return old;return {question:n,identification:itemType(exam,n)==='id',answer:'',key:key[i]||'',isCorrect:false,state:'low',manualOnly:true,crop:null};});
+    const correct=answers.filter(a=>a.state==='ok'&&a.isCorrect).length,uncertain=answers.filter(a=>a.state!=='ok').length;
+    return {...result,answers,total:answers.length,correct,uncertain,percentage:Math.round(correct/answers.length*10000)/100,confidence:Math.round((answers.length-uncertain)/answers.length*100),requiresIndividualReview:result.requiresIndividualReview||answers.some(a=>a.manualOnly)};
+  }
+  async function editAvailableExam(id){
+    try{
+      const original=await Store.examById(id), oldKey=await Store.examKey(id), S=window.GradeDockSheet,D=window.GradeDockDesigner;
+      const labels={mc:'Multiple Choice',tf:'True or False',id:'Identification'};
+      const fields=Array.from({length:Number(original.question_count)},(_,i)=>({type:itemType(original,i+1),key:oldKey[i]||''}));
+      let title=original.title,choices=Number(original.choice_count),keep=true,busy=false;
+      const expected={title:original.title,question_count:original.question_count,choice_count:original.choice_count,tf_items:original.tf_items,id_items:original.id_items,sheet_layout:original.sheet_layout??null,printed_exam:original.printed_exam??null};
+      const payload=()=>({title:title.trim(),question_count:fields.length,choice_count:choices,tf_items:fields.flatMap((f,i)=>f.type==='tf'?[i+1]:[]),id_items:fields.flatMap((f,i)=>f.type==='id'?[i+1]:[])});
+      const key=()=>fields.map(f=>String(f.key||'').trim());
+      const choicesFor=f=>f.type==='tf'?['T','F']:Array.from({length:choices},(_,i)=>String.fromCharCode(65+i));
+      const valid=()=>title.trim()&&fields.length>=5&&fields.length<=50&&fields.every(f=>!f.key||(f.type==='id'?f.key.length<=500&&f.key.split('|').every(x=>x.trim()):choicesFor(f).includes(f.key)));
+      async function saveRevision(design){
+        if(busy)return;busy=true;
+        try{
+          const p=payload(), saved=await Store.reviseExam(original.id,crypto.randomUUID(),p,keep,design,key(),expected);
+          closeModal();await refresh();toast(saved.id===original.id?'Exam updated':'Revised exam created; previous results preserved');
+          showExamCreatedActions(saved,key().every(Boolean));
+        }finally{busy=false;}
+      }
+      function render(){
+        modal(`<div class="modal-head"><div><span class="kicker">GRADEDOCK / EXAMS</span><h3>Edit Exam</h3><p>Change question types, item count and answer key. Previous results are preserved in the original exam.</p></div><button class="icon-btn" data-close-modal>✕</button></div>
+        <div class="form-stack"><label>Exam title<input id="revTitle" value="${esc(title)}"></label><label>Multiple-choice options<select id="revChoices"><option value="4" ${choices===4?'selected':''}>A–D</option><option value="5" ${choices===5?'selected':''}>A–E</option></select></label>
+        <div class="key-head"><strong>Questions (${fields.length}/50)</strong><small>Change each item or append questions below.</small></div>
+        <div style="max-height:340px;overflow:auto;display:grid;gap:6px" id="revRows">${fields.map((f,i)=>`<div style="display:grid;grid-template-columns:30px minmax(110px,1fr) minmax(80px,1fr) 34px;gap:5px;align-items:center"><b>${i+1}.</b><select data-rev-type="${i}" aria-label="Type of item ${i+1}">${Object.entries(labels).map(([k,l])=>`<option value="${k}" ${k===f.type?'selected':''}>${l}</option>`).join('')}</select>${f.type==='id'?`<input data-rev-key="${i}" maxlength="500" placeholder="Answer | alternative" value="${esc(f.key)}">`:`<select data-rev-key="${i}" aria-label="Key for item ${i+1}"><option value="">No key yet</option>${choicesFor(f).map(c=>`<option ${c===f.key?'selected':''}>${c}</option>`).join('')}</select>`}<button class="btn btn-soft" data-rev-remove="${i}" ${fields.length<=5?'disabled':''} aria-label="Remove item ${i+1}">×</button></div>`).join('')}</div>
+        <div class="form-grid two"><label>Question type<select id="revAddType">${Object.entries(labels).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label><label>Number to add<input id="revAddCount" type="number" min="1" max="50" value="1"></label></div><button id="revAdd" class="btn btn-soft" ${fields.length>=50?'disabled':''}>＋ Add items</button>
+        <div class="key-head"><strong>Which answer sheet will you use?</strong></div>
+        <label class="toggle-row"><div><strong>Use saved answer sheet</strong><small>Keep the original printout. New or changed items are checked manually.</small></div><input type="radio" name="revSheet" value="keep" ${keep?'checked':''}></label>
+        <label class="toggle-row"><div><strong>Generate a new answer sheet</strong><small>Customize and print a sheet matching all revised questions.</small></div><input type="radio" name="revSheet" value="new" ${keep?'':'checked'}></label>
+        <p class="muted" id="revNote"></p><p id="revError" role="alert" style="color:#b91c1c"></p></div><div class="modal-actions"><button class="btn btn-soft" data-close-modal>Cancel</button><button class="btn btn-primary" id="revSave">${keep?'Save changes':'Design new sheet'}</button></div>`);
+        const updateNote=()=>{const p=payload(),old=physicalExam(original),n=fields.filter((_,i)=>!samePrintedItem(old,p,i+1)).length;$('#revNote').textContent=keep?n+' item(s) require manual checking on the saved sheet. Blank answer keys can be completed later.':'All questions will use the new layout. Print the new sheet before scanning.';$('#revSave').textContent=keep?'Save changes':'Design new sheet';};
+        $('#revTitle').oninput=e=>title=e.target.value;
+        $('#revChoices').onchange=e=>{choices=+e.target.value;fields.forEach(f=>{if(f.type==='mc'&&!choicesFor(f).includes(f.key))f.key='';});render();};
+        $('[data-rev-type]').forEach(e=>e.onchange=()=>{const f=fields[+e.dataset.revType];f.type=e.value;f.key='';render();});
+        $('[data-rev-key]').forEach(e=>e.oninput=()=>fields[+e.dataset.revKey].key=e.value);
+        $('[data-rev-remove]').forEach(e=>e.onclick=()=>{if(fields.length>5&&confirm('Remove this item? Following item numbers will shift. Check the answer key and printed sheet before scanning.')){fields.splice(+e.dataset.revRemove,1);render();}});
+        $('#revAdd').onclick=()=>{const n=Math.max(1,Math.min(50-fields.length,Math.floor(Number($('#revAddCount').value)||1)));if(fields.length+n>50)return;for(let i=0;i<n;i++)fields.push({type:$('#revAddType').value,key:''});render();};
+        $('[name="revSheet"]').forEach(e=>e.onchange=()=>{keep=e.value==='keep';updateNote();});
+        $('#revSave').onclick=async()=>{if(busy)return;if(!valid()){$('#revError').textContent='Enter a title and valid question types and keys (5–50 items).';return;}if(keep){const p=payload(),old=physicalExam(original);const changed=fields.some((_,i)=>!samePrintedItem(old,p,i+1));if(changed&&!confirm('Keep the original printed sheet? Verify that unchanged item numbers still match the paper. Changed or added items require manual grading.'))return;$('#revSave').disabled=true;try{await saveRevision(null);}catch(err){$('#revError').textContent=Store.friendlyError(err);$('#revSave').disabled=false;}}else{const p={...payload(),id:original.id};const design=D.defaults(p);D.open(p,{draft:design,save:async d=>{await saveRevision(d);},close:()=>{}});}};
+        updateNote();
+      }render();
+    }catch(err){toast(Store.friendlyError(err),'warn');}
+  }
   function openDesigner(id,draft) {
     const exam=state.exams.find(e=>e.id===id);if(!exam)return;
+    if(exam.printed_exam){toast('This exam uses its previously printed sheet. Choose Edit Exam → Generate a new answer sheet to redesign it.','warn');return;}
     window.GradeDockDesigner.open(exam,{
       draft,
       save:design=>saveExistingLayout(id,design),
@@ -532,8 +586,8 @@
   function renderSettings() {
     $('#profileName').value = state.user?.full_name || '';
     $('#profileSchool').value = state.user?.school_name || '';
-    $('#storeScansToggle').checked = localStorage.getItem('gradedock_store_scans') === '1';
-    $('#connectionCard').innerHTML = `<div class="connection live"><strong>Phone camera test</strong><p>Test results, cropped identification answers and sheet designs stay on this device. No Supabase connection is made. Delete test results when finished.</p></div>`;
+
+    $('#connectionCard').innerHTML = `<div class="connection live"><strong>Supabase connected</strong><p>Exam designs, scores and checked answers sync to your account. New scan photos and handwriting crops are not uploaded.</p></div>`;
   }
 
   function newClass() {
@@ -764,11 +818,12 @@
       openDesigner(id);
       return null;
     }
-    if(exam.sheet_layout){
-      const issues=window.GradeDockDesigner.validate(exam.sheet_layout,exam);
+    const printed=physicalExam(exam);
+    if(printed.sheet_layout){
+      const issues=window.GradeDockDesigner.validate(printed.sheet_layout,printed);
       if(issues.length)throw Error('Saved layout cannot be exported: '+issues[0]);
     }
-    return exam;
+    return printed;
   }
 
   async function downloadSheetPdf(id) {
@@ -878,7 +933,7 @@
           throw new Error('Complete every active Correct Answer row in the Excel file before uploading it.');
         }
         const layoutChanged = imported.questionCount !== Number(exam.question_count) || imported.choiceCount !== Number(exam.choice_count) || window.GradeDockSheet.formatTfItems(imported.tfItems) !== window.GradeDockSheet.formatTfItems(exam.tf_items) || window.GradeDockSheet.formatTfItems(imported.idItems) !== window.GradeDockSheet.formatTfItems(exam.id_items);
-        if (layoutChanged && (exam.sheet_layout || state.results.some(r=>r.exam_id===exam.id))) throw new Error('This exam has saved results. Create a new exam to change its question types or layout.');
+        if (layoutChanged) throw new Error('Use Edit Exam to change item counts or question types and select which printed sheet to use.');
         await Store.updateExam(exam.id, {
           question_count: imported.questionCount,
           choice_count: imported.choiceCount,
@@ -1039,7 +1094,10 @@
       }
       // Give the browser one paint before the expensive synchronous OMR work.
       await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
-      const result=window.GradeDockScanner.analyze(state.lastScanSource?.canvas || canvas,exam,key);
+      const printed=physicalExam(exam);
+      const printedKey=Array.from({length:Number(printed.question_count)},(_,i)=>samePrintedItem(printed,exam,i+1)?key[i]||'':'');
+      const scanned=window.GradeDockScanner.analyze(state.lastScanSource?.canvas || canvas,printed,printedKey);
+      const result=mergePrintedScan(scanned,printed,exam,key);
       state.scan={...result,exam,key,classId:cls.id,className:classLabel(cls)};
       state.scanImageBlob=blob;
       renderScanResult();
@@ -1084,6 +1142,7 @@
 
     const choicesForReview = number => ['', ...window.GradeDockSheet.choicesFor(r.exam,number)];
     const stateLabel = a => {
+      if(a.manualOnly&&a.state!=='ok')return 'Manual checking — not on the saved sheet in this format';
       if(a.identification) return a.state !== 'ok' ? 'Unchecked — read the handwriting and choose Correct or Incorrect.' : (a.isCorrect ? '✓ Correct — teacher checked' : '✕ Incorrect — teacher checked');
       if (a.state === 'multiple') return 'Multiple marks — choose one';
       if (a.state === 'blank') return 'No clear mark — confirm blank or choose';
@@ -1097,9 +1156,9 @@
       <div class="review-help"><strong>${r.orientationAmbiguous ? 'Review all answers: page direction not certain' : r.layoutUncertain ? 'Row-by-row recognition: check highlighted letters' : 'Review highlighted items.'}</strong><span>Verify uncertain bubble answers. For Identification, read the cropped handwriting and tap Correct or Incorrect. Typing is optional. GradeDock saves only after all items are checked.</span><div class="review-bulk-actions"><span id="reviewPendingCount">${r.uncertain} item${r.uncertain === 1 ? '' : 's'} to confirm</span><button type="button" id="confirmAllReviewBtn" class="btn btn-soft" ${r.answers.some(a=>!a.identification&&a.state!=='ok') && !r.requiresIndividualReview ? '' : 'disabled'} title="Bulk confirmation is disabled if the printed row positions are uncertain">✓ Confirm bubbles</button></div></div>
       <div class="answer-review">${r.answers.filter(a=>!a.identification).map(a => {
         const needsConfirm = a.state !== 'ok';
-        const options = choicesForReview(a.question).map(x => `<option value="${x}" ${x === a.answer ? 'selected' : ''}>${x || 'Blank'}</option>`).join('');
+        const options = (a.manualOnly&&needsConfirm?'<option value="__pending" selected disabled>Choose answer</option>':'')+choicesForReview(a.question).map(x => `<option value="${x}" ${!a.manualOnly&&x === a.answer ? 'selected' : ''}>${x || 'Blank'}</option>`).join('');
         return `<div class="answer-chip ${a.identification ? 'identification-chip' : ''} ${needsConfirm ? 'uncertain needs-confirm' : a.isCorrect ? 'correct' : 'wrong'}" data-answer-chip="${a.question}">
-          <b>${a.question}</b>
+          <b>${a.question}${a.manualOnly?' · Manual':''}</b>
           <select data-review="${a.question}" aria-label="Answer for item ${a.question}">${options}</select>
           <small data-review-status="${a.question}">${stateLabel(a)}</small>
           ${needsConfirm ? `<button type="button" class="confirm-answer-btn" data-confirm-review="${a.question}">✓ Confirm</button>` : ''}
@@ -1188,6 +1247,7 @@
       const a = r.answers.find(x => x.question == btn.dataset.confirmReview);
       if (!a) return;
       const sel = $(`[data-review="${a.question}"]`);
+      if(a.manualOnly&&sel?.value==='__pending'){toast('Select the student answer or Blank first.','warn');return;}
       a.answer = sel ? sel.value : a.answer;
       a.state = 'ok';
       a.isCorrect = window.GradeDockSheet.matchesAnswer(a.answer,a.key,a.identification);
@@ -1309,7 +1369,7 @@
 
     try {
       processModal('Saving scan…', `Recording ${name}'s result in ${r.className}.`, '⌗');
-      await Store.saveResult(payload, r.answers, state.scanImageBlob);
+      await Store.saveResult(payload, r.answers, null);
       state.scan = null;
       state.scanImageBlob = null;
       state.lastScanSource = null;
@@ -1967,7 +2027,7 @@
       await refresh();
       toast('Profile updated');
     };
-    $('#storeScansToggle').onchange = e => localStorage.setItem('gradedock_store_scans', e.target.checked ? '1' : '0');
+
   }
 
   async function enterApp() {
