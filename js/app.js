@@ -302,6 +302,25 @@
     const correct=answers.filter(a=>a.state==='ok'&&a.isCorrect).length,uncertain=answers.filter(a=>a.state!=='ok').length;
     return {...result,answers,total:answers.length,correct,uncertain,percentage:Math.round(correct/answers.length*10000)/100,confidence:Math.round((answers.length-uncertain)/answers.length*100),requiresIndividualReview:result.requiresIndividualReview||answers.some(a=>a.manualOnly)};
   }
+  function confirmSavedSheet(manualCount) {
+    return new Promise(resolve=>{
+      const previous=document.activeElement, dialog=document.createElement('dialog');
+      dialog.className='gd-sheet-confirm';
+      dialog.setAttribute('aria-labelledby','gdSheetConfirmTitle');
+      dialog.setAttribute('aria-describedby','gdSheetConfirmDescription');
+      dialog.innerHTML=`<div class="gd-sheet-confirm-content"><div class="gd-sheet-confirm-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6"/><path d="m8 15 3 3 5-6"/></svg></div><button type="button" class="icon-btn gd-sheet-confirm-close" aria-label="Close">×</button><h3 id="gdSheetConfirmTitle">Use saved answer sheet?</h3><p id="gdSheetConfirmDescription">Your existing printed answer sheet will stay the same. Make sure unchanged question numbers still match the paper.</p><div class="gd-sheet-confirm-note"><strong>Manual checking required</strong><p>${manualCount} question${manualCount===1?'':'s'} will need manual checking, including added or changed questions and written questions. Their points will be included in the final score.</p></div><div class="gd-sheet-confirm-actions"><button type="button" class="btn btn-soft" data-sheet-cancel autofocus>Cancel</button><button type="button" class="btn btn-primary" data-sheet-accept>Use saved sheet</button></div></div>`;
+      let settled=false;
+      const finish=accepted=>{if(settled)return;settled=true;if(dialog.open)dialog.close();dialog.remove();previous?.focus?.();resolve(accepted);};
+      dialog.querySelector('[data-sheet-cancel]').onclick=()=>finish(false);
+      dialog.querySelector('.gd-sheet-confirm-close').onclick=()=>finish(false);
+      dialog.querySelector('[data-sheet-accept]').onclick=()=>finish(true);
+      dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});
+      dialog.addEventListener('close',()=>finish(false));
+      document.body.append(dialog);
+      try{dialog.showModal();}catch(err){dialog.remove();settled=true;resolve(false);}
+    });
+  }
+
   async function editAvailableExam(id){
     try{
       const original=await Store.examById(id), oldKey=await Store.examKey(id), S=window.GradeDockSheet,D=window.GradeDockDesigner;
@@ -351,7 +370,7 @@
         $$('[data-rev-remove-group]').forEach(el=>el.onclick=()=>{const g=groups.find(x=>x.start===Number(el.dataset.revRemoveGroup));if(g&&g.end===fields.length&&g.start-1>=5&&confirm('Remove this last written question and its points?')){fields.splice(g.start-1);groups=groups.filter(x=>x!==g);render();}});
         updateAdd();
         $$('[name="revSheet"]').forEach(e=>e.onchange=()=>{keep=e.value==='keep';updateNote();});
-        $('#revSave').onclick=async()=>{if(busy)return;if(!valid()){$('#revError').textContent='Enter a title and valid question types and keys (5–50 items).';return;}if(keep){const p=payload(),old=physicalExam(original);const changed=fields.some((_,i)=>!samePrintedItem(old,p,i+1));if(changed&&!confirm('Keep the original printed sheet? Verify that unchanged item numbers still match the paper. Changed or added items require manual grading.'))return;$('#revSave').disabled=true;try{await saveRevision(null);}catch(err){$('#revError').textContent=Store.friendlyError(err);$('#revSave').disabled=false;}}else{const p={...payload(),id:original.id};const design=D.defaults(p);D.open(p,{draft:design,save:async d=>{await saveRevision(d);},close:()=>{}});}};
+        $('#revSave').onclick=async()=>{if(busy)return;if(!valid()){$('#revError').textContent='Enter a title and valid question types and keys (5–50 items).';return;}if(keep){const p=payload(),old=physicalExam(original);const changed=fields.some((_,i)=>!samePrintedItem(old,p,i+1));const saveButton=$('#revSave');if(saveButton.disabled)return;saveButton.disabled=true;try{const manualCount=groups.length+fields.filter((_,i)=>!at(i+1)&&!samePrintedItem(old,p,i+1)).length;if(changed&&!(await confirmSavedSheet(manualCount))){saveButton.disabled=false;saveButton.focus();return;}await saveRevision(null);}catch(err){const note=$('#revError');if(note)note.textContent=Store.friendlyError(err);else toast(Store.friendlyError(err),'warn');saveButton.disabled=false;}}else{const p={...payload(),id:original.id};const design=D.defaults(p);D.open(p,{draft:design,save:async d=>{await saveRevision(d);},close:()=>{}});}};
         updateNote();
       }render();
     }catch(err){toast(Store.friendlyError(err),'warn');}
