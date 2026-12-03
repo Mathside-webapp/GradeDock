@@ -343,7 +343,7 @@
         $$('[data-rev-remove]').forEach(e=>e.onclick=()=>{if(fields.length>5&&+e.dataset.revRemove===fields.length-1&&!at(fields.length)&&confirm('Remove the last item? Other printed question numbers will remain unchanged.')){fields.pop();render();}});
         $('#revAdd').onclick=()=>{const n=Math.max(1,Math.min(50-fields.length,Math.floor(Number($('#revAddCount').value)||1)));if(fields.length+n>50)return;for(let i=0;i<n;i++)fields.push({type:$('#revAddType').value,key:''});render();};
         $('#revGroupAdd').onclick=()=>{const start=Number($('#revGroupStart').value),end=Number($('#revGroupEnd').value);if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>fields.length||groups.some(g=>start<=g.end&&end>=g.start)){$('#revError').textContent='Choose a valid, non-overlapping item range.';return;}if(!confirm('Group these items into one manually scored question? Existing keys for this range will be replaced.'))return;groups.push({start,end,type:$('#revGroupType').value});groups.sort((a,b)=>a.start-b.start);for(let i=start-1;i<end;i++){fields[i].type='id';fields[i].key='';}render();};
-        $$('[data-rev-ungroup]').forEach(el=>el.onclick=()=>{groups=groups.filter(g=>g.start!==Number(el.dataset.revUngroup));render();});
+        $$('[data-rev-ungroup]').forEach(el=>el.onclick=()=>{const g=groups.find(g=>g.start===Number(el.dataset.revUngroup));if(g){for(let i=g.start-1;i<g.end;i++)fields[i].key='';groups=groups.filter(x=>x!==g);}render();});
         $$('[name="revSheet"]').forEach(e=>e.onchange=()=>{keep=e.value==='keep';updateNote();});
         $('#revSave').onclick=async()=>{if(busy)return;if(!valid()){$('#revError').textContent='Enter a title and valid question types and keys (5–50 items).';return;}if(keep){const p=payload(),old=physicalExam(original);const changed=fields.some((_,i)=>!samePrintedItem(old,p,i+1));if(changed&&!confirm('Keep the original printed sheet? Verify that unchanged item numbers still match the paper. Changed or added items require manual grading.'))return;$('#revSave').disabled=true;try{await saveRevision(null);}catch(err){$('#revError').textContent=Store.friendlyError(err);$('#revSave').disabled=false;}}else{const p={...payload(),id:original.id};const design=D.defaults(p);D.open(p,{draft:design,save:async d=>{await saveRevision(d);},close:()=>{}});}};
         updateNote();
@@ -885,6 +885,7 @@
     const exam = state.exams.find(x => x.id === id);
     if (!exam) return;
     try {
+      if(groupsOf(exam).length)throw Error('Use manual answer-key entry for exams with grouped written questions.');
       const key = await Store.examKey(exam.id);
       await window.GradeDockExcel.downloadTemplate(exam, key, state.user?.full_name || 'Teacher');
       toast(key.length ? 'Answer key exported to Excel' : 'Blank answer-key template downloaded');
@@ -1576,7 +1577,7 @@
     const items=[
       ['Exam',report.exam.title],['Section',report.sectionLabel],
       ['Analyzed Papers',report.examinees],['Upper 25% Group (count)',report.groupSize],
-      ['Lower 25% Group (count)',report.groupSize],['Number of Test Items',report.rows.length],
+      ['Lower 25% Group (count)',report.groupSize],['Total possible points',Number(report.exam.question_count)],['Items included in item analysis',report.rows.length],
       ['Mean Score',report.meanScore],['MPS — all papers',report.mps/100],
       ['MPL — 60% of total items',report.mpl],['Learners at / above MPL',report.learnersAtOrAboveMpl],
       ['% at / above MPL',report.percentAtOrAboveMpl/100],
@@ -1662,7 +1663,7 @@
     titleBar(groups,4,'Upper & Lower 25% Selection','Audit which saved papers were ranked into each group');
     [16,31,14,18].forEach((w,i)=>groups.getColumn(i+1).width=w);
     const gh=groups.getRow(4);gh.values=['Group','Student Name','Total Score','Items'];styleHeader(gh);
-    const g=[...report.upperGroup.map(x=>['Upper 25%',x.student_name||'',Number(x.score||0),Number(x.total_items||report.rows.length)]),...report.lowerGroup.map(x=>['Lower 25%',x.student_name||'',Number(x.score||0),Number(x.total_items||report.rows.length)])];
+    const g=[...report.upperGroup.map(x=>['Upper 25%',x.student_name||'',Number(x.score||0),Number(x.total_items||report.exam.question_count)]),...report.lowerGroup.map(x=>['Lower 25%',x.student_name||'',Number(x.score||0),Number(x.total_items||report.exam.question_count)])];
     g.forEach((x,i)=>{const row=groups.addRow(x);styleBody(row,i);});
     const buffer=await workbook.xlsx.writeBuffer();
     const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
