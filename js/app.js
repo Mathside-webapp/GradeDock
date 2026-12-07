@@ -1063,24 +1063,86 @@
 
   function scanPreviewPanel() { return $('.scan-preview-panel'); }
 
-  function drawScanPhotoPreview() {
-    const source=state.lastScanSource;
-    if(!source)return;
-    const showEnhanced=Boolean(source.showEnhanced && source.enhancedCanvas);
-    const selected=showEnhanced?source.enhancedCanvas:source.canvas;
-    const preview=$('#scanPhotoPreview');
-    const scale=Math.min(1,580/Math.max(selected.width,selected.height));
+  // Load the pinned optional OpenCV build only when a teacher scans.
+  let cvRequested=false;
+  function prepareScanEngine(){
+    if(cvRequested)return;
+    cvRequested=true;
+    const script=document.createElement('script');
+    script.async=true;script.src='https://docs.opencv.org/4.10.0/opencv.js';
+    script.onload=()=>{
+      const cv=window.cv;
+      if(cv&&typeof cv.then==='function')cv.then(m=>{window.GradeDockCV=m;}).catch(()=>{});
+      else if(cv&&typeof cv.Mat==='function')window.GradeDockCV=cv;
+    };
+    script.onerror=()=>{}; // Local JS correction stays available without a CDN.
+    document.head.appendChild(script);
+  }
+
+  function diagnosticCanvas(source){
+    const debug=source.diagnostics;
+    if(!debug?.corrected)return null;
+    const c=document.createElement('canvas');
+    c.width=debug.corrected.width;c.height=debug.corrected.height;
+    const ctx=c.getContext('2d');ctx.drawImage(debug.corrected,0,0);
+    ctx.lineWidth=2.4;ctx.font='bold 11px system-ui';ctx.textAlign='center';
+    for(const m of debug.markers){
+      ctx.strokeStyle='#2563eb';ctx.strokeRect(m.x-19,m.y-19,38,38);
+    }
+    for(const row of debug.rows){
+      for(const b of row.bubbles){
+        const p=b.location;if(!p)continue;
+        const chosen=row.answer===b.choice;
+        ctx.strokeStyle=chosen?(row.state==='ok'?'#16a34a':'#d97706'):row.state==='multiple'&&b.score>.065?'#dc2626':'#2563eb';
+        ctx.beginPath();ctx.arc(p.x,p.y,p.r+3,0,Math.PI*2);ctx.stroke();
+        if(chosen||row.state==='multiple'){
+          ctx.fillStyle=ctx.strokeStyle;ctx.fillText(b.choice+' '+Math.round(b.coverage*100)+'%',p.x,p.y-p.r-5);
+        }
+      }
+      const p=row.bubbles[0]?.location;
+      if(p){ctx.textAlign='right';ctx.fillStyle=row.state==='ok'?'#166534':'#b45309';ctx.fillText(row.question+' · '+(row.answer||'—'),p.x-p.r-7,p.y+4);ctx.textAlign='center';}
+    }
+    return c;
+  }
+
+  function scanViewCanvas(source,mode){
+    if(mode==='diagnostic')return diagnosticCanvas(source);
+    if(mode==='corrected')return source.diagnostics?.corrected;
+    if(mode==='normalized')return source.diagnostics?.normalized;
+    if(mode==='enhanced')return source.enhancedCanvas;
+    return source.canvas;
+  }
+
+  function drawScanPhotoPreview(){
+    const source=state.lastScanSource;if(!source)return;
+    const select=$('#scanViewMode');
+    const mode=source.viewMode||'original';
+    const selected=scanViewCanvas(source,mode)||source.canvas;
+    const preview=$('#scanPhotoPreview'),scale=Math.min(1,1000/Math.max(selected.width,selected.height));
     preview.width=Math.max(1,Math.round(selected.width*scale));
     preview.height=Math.max(1,Math.round(selected.height*scale));
     preview.getContext('2d').drawImage(selected,0,0,preview.width,preview.height);
-    const toggle=$('#toggleScanPhotoBtn');
-    if(toggle){
-      toggle.classList.toggle('hidden',!source.enhancedCanvas);
-      toggle.textContent=showEnhanced?'Show original':'Show enhanced';
-      toggle.setAttribute('aria-pressed',String(showEnhanced));
+    for(const option of select.options){
+      option.disabled=['corrected','normalized','diagnostic'].includes(option.value)&&!source.diagnostics;
     }
-    $('#scanPhotoMeta').textContent=
-      `${selected.width} × ${selected.height} pixels · ${showEnhanced?'Darkened lines':'Original'}`;
+    select.value=mode;
+    const labels={original:'Original camera photo',enhanced:'Enhanced source',corrected:'Straightened color sheet',normalized:'Shadow-normalized sheet',diagnostic:'Detected bubble positions'};
+    $('#scanPhotoMeta').textContent=selected.width+' × '+selected.height+' pixels · '+labels[mode]+(source.diagnostics?' · '+source.diagnostics.engine:'');
+    $('#scanDebugLegend').classList.toggle('hidden',mode!=='diagnostic');
+    $('#scanPhotoArea').classList.toggle('debug-view',mode==='diagnostic'||mode==='corrected'||mode==='normalized');
+    $('#scanDebugDownload').disabled=false;
+  }
+
+  function downloadScanView(){
+    const source=state.lastScanSource;if(!source)return;
+    const mode=source.viewMode||'original',canvas=scanViewCanvas(source,mode)||source.canvas;
+    const save=blob=>{
+      if(!blob)return;
+      const url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download='GradeDock-'+mode+'-'+Date.now()+'.png';document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1500);
+    };
+    canvas.toBlob(save,'image/png');
   }
 
   function showCapturedPhoto(canvas, blob) {
@@ -1090,7 +1152,7 @@
     saved.width = canvas.width;
     saved.height = canvas.height;
     saved.getContext('2d').drawImage(canvas, 0, 0);
-    state.lastScanSource = {canvas:saved, blob, enhancedCanvas:null, showEnhanced:true};
+    state.lastScanSource = {canvas:saved, blob, enhancedCanvas:null, viewMode:'original', diagnostics:null};
     // Apply the same image enhancement as the grader, and show what it sees.
     // This never overwrites the original image used for student-name reading.
     state.lastScanSource.enhancedCanvas=window.GradeDockScanner.enhanceForScanning(saved);
@@ -1133,6 +1195,7 @@
     try {
       if (!useSaved) showCapturedPhoto(canvas, blob);
       else {
+        if(state.lastScanSource){state.lastScanSource.diagnostics=null;state.lastScanSource.viewMode='original';drawScanPhotoPreview();}
         $('#scanIssuePanel').classList.add('hidden');
         $('#scanStatusText').textContent = 'Retrying this photo…';
       }
@@ -1151,7 +1214,9 @@
       await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
       const printed=physicalExam(exam);
       const printedKey=Array.from({length:Number(printed.question_count)},(_,i)=>samePrintedItem(printed,exam,i+1)?key[i]||'':'');
+      prepareScanEngine();
       const scanned=window.GradeDockScanner.analyze(state.lastScanSource?.canvas || canvas,printed,printedKey);
+      if(state.lastScanSource){state.lastScanSource.diagnostics=scanned.diagnostics;state.lastScanSource.viewMode='diagnostic';drawScanPhotoPreview();}
       const result=mergePrintedScan(scanned,printed,exam,key);
       state.scan={...result,exam,key,classId:cls.id,className:classLabel(cls)};
       state.scanImageBlob=blob;
@@ -1921,11 +1986,12 @@
       } catch (err) { closeModal(); toast(err.message, 'warn'); }
     };
 
-    $('#toggleScanPhotoBtn').onclick = () => {
+    $('#scanViewMode').onchange=()=>{
       if(!state.lastScanSource)return;
-      state.lastScanSource.showEnhanced=!state.lastScanSource.showEnhanced;
-      drawScanPhotoPreview();
+      state.lastScanSource.viewMode=$('#scanViewMode').value;drawScanPhotoPreview();
     };
+    $('#scanDebugDownload').onclick=downloadScanView;
+    $('#scanDebugRetry').onclick=()=>$('#retryPhotoBtn').click();
     $('#retryPhotoBtn').onclick = async () => {
       if (!state.lastScanSource) return showScanIssue(new Error('Please take or upload a photo first.'));
       const {canvas,blob}=state.lastScanSource;
@@ -1944,6 +2010,7 @@
     $('#startCameraBtn').onclick = async () => {
       const context = requireScanContext();
       if (!context) return;
+      prepareScanEngine();
       const startBtn = $('#startCameraBtn');
       const help = $('#cameraHelpText');
       startBtn.disabled = true;
