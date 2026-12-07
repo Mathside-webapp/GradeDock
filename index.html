@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/favicon-32.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="css/styles.css?v=production-20261207-rectified-omr" />
+  <link rel="stylesheet" href="css/styles.css?v=production-20261207-interactive-bubbles" />
   <link rel="stylesheet" href="css/pwa.css?v=1" />
 <link rel="stylesheet" href="css/designer.css?v=production-20261202-text-boxes">
 <link rel="stylesheet" href="css/exam-wizard.css?v=production-20261201">
@@ -146,7 +146,8 @@
                 <button id="scanDebugDownload" class="btn btn-soft btn-compact" type="button">Download image</button>
                 <button id="scanDebugRetry" class="btn btn-soft btn-compact" type="button">Retry photo</button>
               </div>
-              <p id="scanDebugLegend" class="scan-debug-legend hidden"><span style="color:#166534">Green: recognized</span> · <span style="color:#b45309">Orange: review</span> · <span style="color:#b91c1c">Red: multiple</span> · <span style="color:#1d4ed8">Blue: detected location</span>. Percentages show measured ink coverage, not accuracy.</p>
+              <div id="scanImageEditTools" class="scan-image-edit hidden"><p><strong>Tap an answer bubble on the paper to select or correct it.</strong> Or select an item and choose its answer below.</p><div class="scan-image-edit-row"><label for="scanImageQuestion">Item</label><select id="scanImageQuestion" aria-label="Question to edit"></select><div id="scanImageChoices" class="scan-image-choices" aria-label="Student answer choices"></div></div><div class="scan-image-edit-row"><span id="scanImageEditStatus" role="status" aria-live="polite"></span><label for="scanImageZoom">Zoom</label><input id="scanImageZoom" type="range" min="100" max="250" step="25" value="100" aria-label="Zoom scanned paper"></div></div>
+              <p id="scanDebugLegend" class="scan-debug-legend hidden"><span style="color:#166534">Green: selected / confirmed</span> · <span style="color:#b45309">Orange: review</span> · <span style="color:#b91c1c">Red: multiple</span> · <span style="color:#1d4ed8">Blue: detected location</span>. Percentages show measured ink coverage, not accuracy.</p>
               <div class="scan-debug-scroll"><canvas id="scanPhotoPreview" aria-label="Captured or uploaded answer-sheet picture"></canvas></div>
             </div>
             <div id="scanIssuePanel" class="scan-issue-panel hidden" role="alert">
@@ -228,7 +229,7 @@
   <script src="js/roster-import.js?v=4"></script>
   <script src="js/item-analysis.js?v=1"></script>
   <script src="js/designer.js?v=production-20261203-written-groups-v2"></script>
-  <script src="js/app.js?v=production-20261207-rectified-omr"></script>
+  <script src="js/app.js?v=production-20261207-interactive-bubbles"></script>
   <script src="js/ui-extras.js?v=2"></script>
   <script src="js/pwa.js?v=1"></script>
 </body>
