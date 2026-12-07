@@ -128,7 +128,8 @@
         const area=this.markerArea(markers)/(w*h);
         if(area>=.065) return {
           state:'ready',ready:true,title:'Four corners detected',
-          text:'Hold steady and tap Capture & check.',mean,sharpness,glare
+          text:'Hold steady and tap Capture & check.',mean,sharpness,glare,
+          outline:markers.map(p=>({x:p.x/w,y:p.y/h}))
         };
       }
       if (mean < 34) {
@@ -153,7 +154,7 @@
         state: 'ready', ready: true,
         title: 'Four corners detected',
         text: 'Hold steady and tap Capture & check.',
-        mean, sharpness, glare
+        mean, sharpness, glare, outline:markers.map(p=>({x:p.x/w,y:p.y/h}))
       };
     },
 
