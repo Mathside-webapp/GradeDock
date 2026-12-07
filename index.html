@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/favicon-32.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="css/styles.css?v=production-20261207-edge-tracer" />
+  <link rel="stylesheet" href="css/styles.css?v=production-20261207-four-corner-squares" />
   <link rel="stylesheet" href="css/pwa.css?v=1" />
 <link rel="stylesheet" href="css/designer.css?v=production-20261202-text-boxes">
 <link rel="stylesheet" href="css/exam-wizard.css?v=production-20261201">
@@ -121,7 +121,10 @@
                 <video id="cameraVideo" playsinline autoplay muted></video>
                 <div class="camera-placeholder" id="cameraPlaceholder"><span>📷</span><strong>Camera is off</strong><small>Select a section and exam, then start the camera.</small></div>
                 <svg id="cameraEdgeGuide" class="camera-edge-guide hidden" viewBox="0 0 1000 1414" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-                  <polygon id="cameraEdgePolygon" points="" vector-effect="non-scaling-stroke"/>
+                  <rect id="cameraCornerTL" class="camera-corner" x="0" y="0" width="0" height="0" vector-effect="non-scaling-stroke"/>
+                  <rect id="cameraCornerTR" class="camera-corner" x="0" y="0" width="0" height="0" vector-effect="non-scaling-stroke"/>
+                  <rect id="cameraCornerBL" class="camera-corner" x="0" y="0" width="0" height="0" vector-effect="non-scaling-stroke"/>
+                  <rect id="cameraCornerBR" class="camera-corner" x="0" y="0" width="0" height="0" vector-effect="non-scaling-stroke"/>
                 </svg>
                 <span id="cameraEdgeStatus" class="camera-edge-status" role="status" aria-live="polite"></span>
               </div>
@@ -218,7 +221,7 @@
   <script src="js/roster-import.js?v=4"></script>
   <script src="js/item-analysis.js?v=1"></script>
   <script src="js/designer.js?v=production-20261203-written-groups-v2"></script>
-  <script src="js/app.js?v=production-20261207-edge-tracer"></script>
+  <script src="js/app.js?v=production-20261207-four-corner-squares"></script>
   <script src="js/ui-extras.js?v=2"></script>
   <script src="js/pwa.js?v=1"></script>
 </body>
