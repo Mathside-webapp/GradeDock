@@ -18,10 +18,6 @@
   let cameraAssistTimer = null;
   let cameraAssistBusy = false;
   let cameraAssistLastState = '';
-  let cameraAssistLastStatusKey = '';
-  let cameraAssistHideTimer = null;
-  let cameraAssistPendingKey = '';
-  let cameraAssistPendingCount = 0;
   const transientToastKeys = new Map();
 
   const subtitles = {
@@ -1778,93 +1774,72 @@
     } catch (err) { closeModal(); toast(err.message, 'warn'); }
   }
 
+  // Draw the guide in video coordinates, matching object-fit:contain exactly.
   function setCameraAssistStatus(status = {}, visible = true) {
-    const box = $('#cameraScanAssist');
-    if (!box) return;
+    const box = $('#cameraEdgeGuide'), video = $('#cameraVideo');
+    const polygon = $('#cameraEdgePolygon'), live = $('#cameraEdgeStatus');
+    if (!box || !video || !polygon) return;
     if (!visible) {
-      if (cameraAssistHideTimer) clearTimeout(cameraAssistHideTimer);
-      cameraAssistHideTimer = null;
       box.classList.add('hidden');
-      box.style.setProperty('display', 'none', 'important');
+      if(live) live.textContent = '';
       return;
     }
-    const stateName = status.state || 'searching';
-    // A steady camera condition gets ONE notice, not a new one every 550ms.
-    const key = `${stateName}:${status.title || ''}`;
-    if (key === cameraAssistLastStatusKey) return;
-    cameraAssistLastStatusKey = key;
-    if (cameraAssistHideTimer) clearTimeout(cameraAssistHideTimer);
-    box.classList.remove('hidden', 'state-starting', 'state-searching', 'state-focus', 'state-warn', 'state-ready', 'state-reading');
-    box.style.setProperty('display', 'grid', 'important');
-    box.classList.add(`state-${stateName}`);
-    const title = $('#cameraScanAssistTitle');
-    const text = $('#cameraScanAssistText');
-    const icon = $('#cameraScanAssistIcon');
-    const label = box.querySelector('.camera-scan-assist-label');
-    if (label) label.textContent = stateName === 'ready' ? 'GOOD TO SCAN' : stateName === 'reading' ? 'CHECKING' : 'NOT READY';
-    if (title) title.textContent = status.title || 'Position the answer sheet';
-    if (text) text.textContent = status.text || 'Keep the whole sheet visible and hold the camera steady.';
-    if (icon) icon.textContent = stateName === 'ready' ? '✓' : stateName === 'reading' ? '⌗' : '!';
-
-    // Restart the fade animation only for a meaningful new camera state.
-    box.classList.remove('assist-brief');
-    void box.offsetWidth;
-    box.classList.add('assist-brief');
-    cameraAssistHideTimer = setTimeout(() => {
-      box.classList.remove('assist-brief');
-      box.classList.add('hidden');
-      box.style.setProperty('display', 'none', 'important');
-      cameraAssistHideTimer = null;
-      // Keep cameraAssistLastStatusKey: unchanged conditions must not reappear.
-    }, 3000);
-
-    if (stateName === 'ready' && cameraAssistLastState !== 'ready' && navigator.vibrate) {
-      try { navigator.vibrate(35); } catch (_) {}
+    const w = video.videoWidth || 1000, h = video.videoHeight || 1414;
+    box.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    const ready = status.ready === true && status.state === 'ready';
+    let points;
+    if(ready && Array.isArray(status.outline) && status.outline.length===4 &&
+       status.outline.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))){
+      const cx=status.outline.reduce((s,p)=>s+p.x,0)/4;
+      const cy=status.outline.reduce((s,p)=>s+p.y,0)/4;
+      const bound=v=>Math.max(.012,Math.min(.988,v));
+      // Registration squares are inset from the paper edge. Expand slightly
+      // so the unobtrusive tracer sits outside the printed marks.
+      points=[0,1,3,2].map(i=>[bound(cx+(status.outline[i].x-cx)*1.09)*w,
+                                   bound(cy+(status.outline[i].y-cy)*1.09)*h]);
+    } else {
+      // An A-series portrait paper guide, fitted inside the uncropped frame.
+      const rw=Math.min(w*.88,h*.88*1000/1414),rh=rw*1414/1000;
+      const x=(w-rw)/2,y=(h-rh)/2;
+      points=[[x,y],[x+rw,y],[x+rw,y+rh],[x,y+rh]];
     }
-    cameraAssistLastState = stateName;
+    polygon.setAttribute('points',points.map(p=>p.join(',')).join(' '));
+    box.classList.toggle('is-ready',ready);
+    box.classList.remove('hidden');
+    const stateName=ready?'ready':'not-ready';
+    if(cameraAssistLastState!==stateName){
+      if(live) live.textContent=ready?'Ready to capture':'Not ready to capture';
+      if(ready&&navigator.vibrate){try{navigator.vibrate(35);}catch(_){}}
+    }
+    cameraAssistLastState=stateName;
   }
 
   function stopCameraAssist(hide = true) {
-    if (cameraAssistTimer) clearInterval(cameraAssistTimer);
-    cameraAssistTimer = null;
-    cameraAssistBusy = false;
-    cameraAssistLastState = '';
-    cameraAssistLastStatusKey = '';
-    cameraAssistPendingKey = '';
-    cameraAssistPendingCount = 0;
-    if (cameraAssistHideTimer) clearTimeout(cameraAssistHideTimer);
-    cameraAssistHideTimer = null;
-    if (hide) setCameraAssistStatus({}, false);
+    if(cameraAssistTimer) clearInterval(cameraAssistTimer);
+    cameraAssistTimer=null;
+    cameraAssistBusy=false;
+    cameraAssistLastState='';
+    if(hide) setCameraAssistStatus({},false);
   }
 
   function updateCameraAssist() {
-    if (cameraAssistBusy || !window.GradeDockScanner?.stream) return;
-    const video = $('#cameraVideo');
-    if (!video) return;
-    cameraAssistBusy = true;
+    if(cameraAssistBusy || !window.GradeDockScanner?.stream) return;
+    const video=$('#cameraVideo');
+    if(!video) return;
+    cameraAssistBusy=true;
     try {
       let status;
-      try {
-        status = window.GradeDockScanner.inspectFrame(video);
-      } catch (_) {
-        status = { state: 'searching', title: 'Looking for answer sheet…', text: 'Keep the full answer sheet visible and tap Capture & check.' };
-      }
-      // Two consistent checks stop brightness/focus jitter flashing warnings.
-      const key = `${status.state}:${status.title}`;
-      if (key === cameraAssistPendingKey) cameraAssistPendingCount++;
-      else { cameraAssistPendingKey = key; cameraAssistPendingCount = 1; }
-      if (cameraAssistPendingCount >= 2 || status.state === 'ready') {
-        setCameraAssistStatus(status, true);
-      }
-    } finally {
-      cameraAssistBusy = false;
-    }
+      try { status=window.GradeDockScanner.inspectFrame(video); }
+      catch (_) { status={state:'searching',ready:false}; }
+      setCameraAssistStatus(status,true);
+    } finally {cameraAssistBusy=false;}
   }
 
   function startCameraAssist() {
     stopCameraAssist(false);
-    setCameraAssistStatus({ state: 'starting', title: 'Position the answer sheet', text: 'Keep the entire sheet visible and hold still.' }, true);
-    cameraAssistTimer = setInterval(updateCameraAssist, 1300);
+    setCameraAssistStatus({state:'starting',ready:false},true);
+    updateCameraAssist();
+    cameraAssistTimer=setInterval(updateCameraAssist,1000);
   }
 
   function switchScanMode(mode) {
@@ -1975,7 +1950,7 @@
         startBtn.textContent = 'Restart camera';
         if (help) help.textContent = 'Need another method? You can take a photo with your device camera instead.';
         startCameraAssist();
-        $('#scanStatusText').textContent = 'Camera ready. Follow the live scanning message below the camera.';
+        $('#scanStatusText').textContent = 'Camera ready. Align the paper inside the red outline. Green means ready to capture.';
       } catch (err) {
         stopCameraAssist();
         startBtn.textContent = 'Start camera';
@@ -1994,12 +1969,12 @@
       const btn=$('#captureBtn');
       btn.disabled=true;btn.textContent='Checking paper…';
       stopCameraAssist(false);
-      setCameraAssistStatus({ state: 'reading', title: 'Reading answer sheet…', text: 'Checking alignment and answers.' }, true);
+      setCameraAssistStatus({}, false);
       try {
         const captured=await window.GradeDockScanner.captureBestFrame($('#cameraVideo'),$('#captureCanvas'));
         const ok=await processCanvas(captured.canvas,captured.blob);
-        if(ok) stopCameraAssist();
-        else if(window.GradeDockScanner?.stream) startCameraAssist();
+        if(window.GradeDockScanner?.stream) startCameraAssist();
+        else stopCameraAssist();
       } catch(err) {
         showScanIssue(err);
         if(window.GradeDockScanner?.stream)startCameraAssist();
