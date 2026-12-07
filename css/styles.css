@@ -829,3 +829,14 @@ body.gd-camera-fullview-active{overflow:hidden!important;overscroll-behavior:non
   position:absolute;width:1px;height:1px;overflow:hidden;
   clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;
 }
+
+/* OMR diagnostic inspector: readable on phones, independent of live camera. */
+.scan-debug-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.scan-debug-tools label{font-size:12px;font-weight:700;color:#334155}
+.scan-debug-tools select{min-width:0;flex:1;font-size:14px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:white}
+.scan-debug-tools button{font-size:12px;min-height:36px}
+.scan-debug-legend{font-size:11px;line-height:1.5;margin:8px 0}
+.scan-debug-scroll{overflow:auto;max-width:100%;border-radius:7px;background:#e2e8f0}
+.scan-photo-area.debug-view .scan-debug-scroll{max-height:65vh}
+.scan-photo-area.debug-view #scanPhotoPreview{max-height:none;width:100%;height:auto;max-width:none}
+@media(max-width:760px){.scan-debug-tools label{flex-basis:100%}.scan-debug-tools select{flex-basis:100%}.scan-debug-tools button{flex:1}.scan-photo-area.debug-view #scanPhotoPreview{width:max(100%,560px)}}
