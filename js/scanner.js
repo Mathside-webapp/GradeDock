@@ -90,7 +90,7 @@
       // Live quality check: low-resolution enough to stay smooth on phones, but
       // large enough to see the printed registration markers and paper detail.
       const maxW = 640;
-      const scale = Math.min(1, maxW / vw);
+      const scale = Math.min(1, maxW / Math.max(vw,vh));
       const w = Math.max(1, Math.round(vw * scale));
       const h = Math.max(1, Math.round(vh * scale));
       if (!this._assistCanvas) this._assistCanvas = document.createElement('canvas');
@@ -123,22 +123,27 @@
       if (mean < 42) {
         return { state: 'warn', ready: false, title: 'Too dark to scan', text: 'Add soft light or move out of the shadow.', mean, sharpness };
       }
-      if (glare > .26 && mean > 188) {
+      if (glare > .78 && mean > 238 && sharpness < 2.2) {
         return { state: 'warn', ready: false, title: 'Glare detected', text: 'Tilt the phone or move away from direct light.', mean, sharpness, glare };
       }
-      if (sharpness < 2.8) {
+      if (sharpness < 1.8) {
         return { state: 'focus', ready: false, title: 'Image is not focused', text: 'Hold still and wait for the camera to focus.', mean, sharpness };
       }
       if (darkRatio > .60) {
         return { state: 'warn', ready: false, title: 'Paper is partly covered', text: 'Keep fingers and dark objects away from the answer sheet.', mean, sharpness };
       }
 
-      // Do not continuously perform expensive registration detection on every
-      // video frame. Recognition happens once when Capture & check is tapped.
+      // Check actual printed registration corners at a bounded resolution.
+      // The UI calls this only periodically, not at the video frame rate.
+      let markers;
+      try { markers=this.findMarkers(canvas,640); }
+      catch (_) { return {state:'searching',ready:false,title:'Looking for four corner marks',text:'Keep all four black squares visible. Move closer or straighten the paper.',mean,sharpness}; }
+      const area=this.markerArea(markers)/(w*h);
+      if(area<.09)return {state:'searching',ready:false,title:'Move closer to the answer sheet',text:'Keep every black corner square inside the camera view.',mean,sharpness};
       return {
         state: 'ready', ready: true,
-        title: 'Camera ready',
-        text: 'Fit the entire paper in the picture, then tap Capture & check.',
+        title: 'Four corners detected',
+        text: 'Hold steady and tap Capture & check.',
         mean, sharpness, glare
       };
     },
@@ -151,28 +156,75 @@
       return canvas;
     },
 
-    async captureBestFrame(video, canvas) {
-      const track = this.stream?.getVideoTracks?.()[0];
-      // On supported Android/Chromium devices, takePhoto can use a higher-quality
-      // still image than the live preview. Fall back safely everywhere else.
-      if (track && typeof window.ImageCapture === 'function') {
-        try {
-          const imageCapture = new ImageCapture(track);
-          if (typeof imageCapture.takePhoto === 'function') {
-            const blob = await imageCapture.takePhoto();
-            const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(blob));
-            const max = 2600, scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-            canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-            bitmap.close?.();
-            return { canvas, blob, highQuality: true };
-          }
-        } catch (_) {}
+    markerArea(m) {
+      if(!m||m.length!==4)return 0;
+      const p=[m[0],m[1],m[3],m[2]];
+      return Math.abs(p.reduce((s,a,i)=>{const b=p[(i+1)%4];return s+a.x*b.y-a.y*b.x;},0))/2;
+    },
+
+    frameQuality(frame, markers) {
+      const scale=Math.min(1,720/Math.max(frame.width,frame.height));
+      const t=document.createElement('canvas');
+      t.width=Math.max(1,Math.round(frame.width*scale));t.height=Math.max(1,Math.round(frame.height*scale));
+      const c=t.getContext('2d',{willReadFrequently:true});c.drawImage(frame,0,0,t.width,t.height);
+      const d=c.getImageData(0,0,t.width,t.height).data,w=t.width,h=t.height;
+      const gray=(x,y)=>{const i=(y*w+x)*4;return .299*d[i]+.587*d[i+1]+.114*d[i+2];};
+      const m=markers||[{x:frame.width*.12,y:frame.height*.12},{x:frame.width*.88,y:frame.height*.88}];
+      const x0=Math.max(2,Math.floor(Math.min(...m.map(p=>p.x))*scale)),x1=Math.min(w-2,Math.ceil(Math.max(...m.map(p=>p.x))*scale));
+      const y0=Math.max(2,Math.floor(Math.min(...m.map(p=>p.y))*scale)),y1=Math.min(h-2,Math.ceil(Math.max(...m.map(p=>p.y))*scale));
+      let sum=0,n=0,contrast=0;
+      for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
+        const g=gray(x,y),e=Math.abs(gray(x+1,y)-gray(x-1,y))+Math.abs(gray(x,y+1)-gray(x,y-1));
+        sum+=e;contrast+=Math.min(100,e)**2;n++;
       }
-      this.capture(video, canvas);
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .96));
-      return { canvas, blob, highQuality: false };
+      const sharp=n?(sum/n+Math.sqrt(contrast/n))*.5:0;
+      const area=this.markerArea(markers)/(frame.width*frame.height);
+      return sharp+Math.min(12,area*12)+Math.min(3,Math.max(0,Math.log2(Math.max(frame.width,frame.height)/720)));
+    },
+
+    async captureBestFrame(video, canvas) {
+      const candidates=[];
+      const add=(frame,highQuality=false)=>{
+        let markers=null;
+        try{markers=this.findMarkers(frame,760);}catch(_){}
+        candidates.push({frame,highQuality,markers,score:this.frameQuality(frame,markers)});
+      };
+      // Short burst: no need for the teacher to time the exact sharp frame.
+      for(let i=0;i<3;i++){
+        if(i)await new Promise(r=>setTimeout(r,85));
+        const frame=document.createElement('canvas');
+        try{this.capture(video,frame);add(frame);}catch(_){}
+      }
+      const track=this.stream?.getVideoTracks?.()[0];
+      if(track&&typeof window.ImageCapture==='function'){
+        try{
+          const capture=new window.ImageCapture(track);
+          if(typeof capture.takePhoto==='function'){
+            const blob=await Promise.race([capture.takePhoto(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Still photo timeout')),1500))]);
+            const bitmap=await createImageBitmap(blob,{imageOrientation:'from-image'}).catch(()=>createImageBitmap(blob));
+            try{
+              const frame=document.createElement('canvas'),scale=Math.min(1,2800/Math.max(bitmap.width,bitmap.height));
+              frame.width=Math.max(1,Math.round(bitmap.width*scale));frame.height=Math.max(1,Math.round(bitmap.height*scale));
+              frame.getContext('2d').drawImage(bitmap,0,0,frame.width,frame.height);add(frame,true);
+            }finally{bitmap.close?.();}
+          }
+        }catch(_){}
+      }
+      if(!candidates.length)throw new Error('Camera is not ready yet. Restart the camera or take a photo instead.');
+      // Prefer a complete, registered page over a sharper image missing corners.
+      candidates.sort((a,b)=>Number(!!b.markers)-Number(!!a.markers)||b.score-a.score);
+      if(!candidates[0].markers){
+        // Try detailed registration on the two best frames before giving up.
+        for(const c of candidates.slice(0,2)){
+          try{c.markers=this.findMarkers(c.frame);c.score=this.frameQuality(c.frame,c.markers);}catch(_){}
+        }
+        candidates.sort((a,b)=>Number(!!b.markers)-Number(!!a.markers)||b.score-a.score);
+      }
+      const best=candidates[0];
+      canvas.width=best.frame.width;canvas.height=best.frame.height;
+      canvas.getContext('2d').drawImage(best.frame,0,0);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.98));
+      return {canvas,blob,highQuality:best.highQuality};
     },
 
     async fileToCanvas(file, canvas) {
@@ -217,15 +269,15 @@
       };
       // Pass 1 is adaptive; passes 2 and 3 cover photos whose contrast is
       // already flat/strong (for example a scanned PNG or heavily exposed sheet).
-      for (const mode of ['adaptive','dark','medium']) {
-        if(mode==='adaptive') {
+      for (const mode of ['adaptive','dark','medium','adaptive-soft']) {
+        if(mode==='adaptive'||mode==='adaptive-soft') {
           for(let y=0;y<h;y++){
             const top=Math.max(0,y-radius),bottom=Math.min(h-1,y+radius);
             const base=y*w,ra=top*stride,rb=(bottom+1)*stride;
             for(let x=0;x<w;x++){
               const l=Math.max(0,x-radius),r=Math.min(w-1,x+radius);
               const avg=(integral[rb+r+1]-integral[ra+r+1]-integral[rb+l]+integral[ra+l])/((r-l+1)*(bottom-top+1));
-              mask[base+x]=gray[base+x]<Math.min(205,avg-27)?1:0;
+              mask[base+x]=gray[base+x]<Math.min(mode==='adaptive-soft'?232:205,avg-(mode==='adaptive-soft'?14:27))?1:0;
             }
           }
         } else {
@@ -249,8 +301,9 @@
           }
           const bw=maxX-minX+1,bh=maxY-minY+1;
           const fill=area/(bw*bh),ratio=bw/bh;
-          if(area<14||Math.min(bw,bh)<4||Math.max(bw,bh)>Math.min(w,h)*.115||
-             ratio<.48||ratio>2.05||fill<.57||area>Math.min(w,h)**2*.014)continue;
+          const soft=mode==='adaptive-soft';
+          if(area<(soft?9:14)||Math.min(bw,bh)<(soft?3:4)||Math.max(bw,bh)>Math.min(w,h)*.115||
+             ratio<.48||ratio>2.05||fill<(soft?.49:.57)||area>Math.min(w,h)**2*.014)continue;
           add({x:(minX+maxX)/2,y:(minY+maxY)/2,side:Math.sqrt(area),fill,area});
         }
         if(candidates.length>=4) {
@@ -260,7 +313,7 @@
         }
       }
       // Make one higher-resolution attempt only when automatic registration fails.
-      if (maxSize === 960 && Math.max(canvas.width,canvas.height) > 1100) return this.findMarkers(canvas, 1440);
+      if (maxSize === 960 && Math.max(canvas.width,canvas.height) > 1100) return this.findMarkers(canvas, 1600);
       throw new Error('Could not align this photo automatically. Keep the whole answer sheet in view, add soft lighting, and try Capture & check again or Take photo instead.');
     },
 
@@ -648,7 +701,7 @@
       // Paper curl can move a row more than a few pixels after a four-corner
       // warp. Search less than half a row/choice spacing, then refine each ring.
       const rowGap=L.rows>1?(L.rowBottom-L.rowTop)/(L.rows-1):48;
-      const maxY=L.custom?4:Math.min(18,Math.floor(rowGap*.36));
+      const maxY=L.custom?Math.min(8,Math.max(2,Math.floor(rowGap*.22)||4)):Math.min(18,Math.floor(rowGap*.36));
       for(const item of L.items){
         if(item.identification) { rowOffsets.set(item.number,{score:1,x:0,y:0}); alignedRows++; continue; }
         let best={score:-Infinity,x:0,y:0};
@@ -660,7 +713,7 @@
         // retained for weak rings, paper curl and camera perspective errors.
         for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)evaluate(ox,oy);
         if(best.score<.48){
-          for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=L.custom?-4:-16;ox<=(L.custom?4:16);ox+=2)evaluate(ox,oy);
+          for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=L.custom?-6:-16;ox<=(L.custom?6:16);ox+=2)evaluate(ox,oy);
           const coarse={...best};
           for(let oy=coarse.y-1;oy<=coarse.y+1;oy++)for(let ox=coarse.x-1;ox<=coarse.x+1;ox++)evaluate(ox,oy);
         }
@@ -711,8 +764,8 @@
         }
         const paper=quantile(bg,.55), spread=quantile(bg,.8)-quantile(bg,.35);
         const span=Math.max(65,paper-20);
-        const paperBlue=quantile(bgBlue,.5),blueSpread=quantile(bgBlue,.8)-quantile(bgBlue,.2),blueCutoff=Math.max(12,blueSpread*1.25+7);
-        const cutoff=Math.max(5,span*.025,Math.min(25,spread*.75+3));
+        const paperBlue=quantile(bgBlue,.5),blueSpread=quantile(bgBlue,.8)-quantile(bgBlue,.2),blueCutoff=Math.max(10,blueSpread*1.25+7);
+        const cutoff=Math.max(4,span*.021,Math.min(25,spread*.75+3));
         const strongCutoff=Math.max(19,span*.115,cutoff*1.9);
         let count=0,dark=0,strong=0,contrast=0,markedContrast=0,blueCount=0,blueStrong=0;
         const mask=new Uint8Array(441);
@@ -754,7 +807,7 @@
         const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
         return {choice:b.choice,score:metric.score,metric};
       })}));
-      const markThreshold=.045,lightMarkThreshold=.075,strongMarkThreshold=.10,discriminationMargin=.035;
+      const markThreshold=.038,lightMarkThreshold=.075,strongMarkThreshold=.10,discriminationMargin=.030;
       const noise=0,globalBase=0;
 
       const detected = [];
@@ -776,18 +829,18 @@
         const scores = row.raw.map(x => ({...x,rawScore:x.score})).sort((a,b)=>b.score-a.score);
         const best=scores[0], second=scores[1];
         const margin=best.score-second.score;
-        const plausible=x=>{const m=x.metric;return m.coherentCoverage>=.045&&m.connected>=.035&&m.meanContrast>=.006&&m.markMean>=.028;};
+        const plausible=x=>{const m=x.metric;return m.coherentCoverage>=.040&&m.connected>=.030&&m.meanContrast>=.005&&m.markMean>=.025;};
         const confident=x=>{const m=x.metric;return plausible(x)&&(
           // Partial blue ballpoint fills and white gaps are accepted.
-          (m.blueCoverage>=.18&&m.blueStrongCoverage>=.08&&m.coherentCoverage>=.14&&m.connected>=.075)||
+          (m.blueCoverage>=.13&&m.blueStrongCoverage>=.055&&m.coherentCoverage>=.105&&m.connected>=.065)||
           // Faint but broadly distributed pencil.
-          (m.coherentCoverage>=.34&&m.connected>=.15&&m.markMean>=Math.max(.038,m.cutoff/Math.max(65,m.paper-20)*1.22))||
+          (m.coherentCoverage>=.30&&m.connected>=.13&&m.markMean>=Math.max(.033,m.cutoff/Math.max(65,m.paper-20)*1.22))||
           // Incomplete, uneven shading, including separated strokes.
-          (m.coherentCoverage>=.16&&m.connected>=.075&&m.markMean>=.072&&m.meanContrast>=.014)||
+          (m.coherentCoverage>=.13&&m.connected>=.065&&m.markMean>=.065&&m.meanContrast>=.012)||
           // A small, darker, coherent mark (roughly a tenth of the writable area).
-          (m.strongCoverage>=.075&&m.coherentCoverage>=.08&&m.connected>=.055&&m.markMean>=.16&&m.meanContrast>=.018)
+          (m.strongCoverage>=.060&&m.coherentCoverage>=.07&&m.connected>=.045&&m.markMean>=.15&&m.meanContrast>=.014)
         );};
-        const separated=margin>=discriminationMargin&&best.score>=second.score*1.45;
+        const separated=margin>=discriminationMargin&&best.score>=second.score*1.40;
         let answer='',state='blank';
         if(confident(best)&&confident(second)){
           state='multiple';
