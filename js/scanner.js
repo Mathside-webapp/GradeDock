@@ -89,7 +89,7 @@
 
       // Live quality check: low-resolution enough to stay smooth on phones, but
       // large enough to see the printed registration markers and paper detail.
-      const maxW = 640;
+      const maxW = 800;
       const scale = Math.min(1, maxW / Math.max(vw,vh));
       const w = Math.max(1, Math.round(vw * scale));
       const h = Math.max(1, Math.round(vh * scale));
@@ -120,26 +120,35 @@
       const glare = samples ? veryBright / samples : 0;
       const darkRatio = samples ? veryDark / samples : 0;
 
-      if (mean < 42) {
+      // Prefer page registration over whole-frame brightness: a dark desk
+      // or white background does not describe the answer sheet itself.
+      let markers=null;
+      try { markers=this.findMarkers(canvas,800); } catch (_) {}
+      if (markers) {
+        const area=this.markerArea(markers)/(w*h);
+        if(area>=.065) return {
+          state:'ready',ready:true,title:'Four corners detected',
+          text:'Hold steady and tap Capture & check.',mean,sharpness,glare
+        };
+      }
+      if (mean < 34) {
         return { state: 'warn', ready: false, title: 'Too dark to scan', text: 'Add soft light or move out of the shadow.', mean, sharpness };
       }
       if (glare > .78 && mean > 238 && sharpness < 2.2) {
         return { state: 'warn', ready: false, title: 'Glare detected', text: 'Tilt the phone or move away from direct light.', mean, sharpness, glare };
       }
-      if (sharpness < 1.8) {
+      if (sharpness < 1.15) {
         return { state: 'focus', ready: false, title: 'Image is not focused', text: 'Hold still and wait for the camera to focus.', mean, sharpness };
       }
-      if (darkRatio > .60) {
+      if (darkRatio > .78) {
         return { state: 'warn', ready: false, title: 'Paper is partly covered', text: 'Keep fingers and dark objects away from the answer sheet.', mean, sharpness };
       }
 
       // Check actual printed registration corners at a bounded resolution.
       // The UI calls this only periodically, not at the video frame rate.
-      let markers;
-      try { markers=this.findMarkers(canvas,640); }
-      catch (_) { return {state:'searching',ready:false,title:'Looking for four corner marks',text:'Keep all four black squares visible. Move closer or straighten the paper.',mean,sharpness}; }
+      if(!markers) return {state:'searching',ready:false,title:'Looking for four corner marks',text:'Keep all four black squares visible. You can still capture the photo.',mean,sharpness};
       const area=this.markerArea(markers)/(w*h);
-      if(area<.09)return {state:'searching',ready:false,title:'Move closer to the answer sheet',text:'Keep every black corner square inside the camera view.',mean,sharpness};
+      if(area<.065)return {state:'searching',ready:false,title:'Move closer to the answer sheet',text:'Keep every black corner square inside the camera view.',mean,sharpness};
       return {
         state: 'ready', ready: true,
         title: 'Four corners detected',
@@ -186,12 +195,12 @@
       const candidates=[];
       const add=(frame,highQuality=false)=>{
         let markers=null;
-        try{markers=this.findMarkers(frame,760);}catch(_){}
+        try{markers=this.findMarkers(frame,960);}catch(_){}
         candidates.push({frame,highQuality,markers,score:this.frameQuality(frame,markers)});
       };
       // Short burst: no need for the teacher to time the exact sharp frame.
-      for(let i=0;i<3;i++){
-        if(i)await new Promise(r=>setTimeout(r,85));
+      for(let i=0;i<4;i++){
+        if(i)await new Promise(r=>setTimeout(r,110));
         const frame=document.createElement('canvas');
         try{this.capture(video,frame);add(frame);}catch(_){}
       }
@@ -216,7 +225,7 @@
       if(!candidates[0].markers){
         // Try detailed registration on the two best frames before giving up.
         for(const c of candidates.slice(0,2)){
-          try{c.markers=this.findMarkers(c.frame);c.score=this.frameQuality(c.frame,c.markers);}catch(_){}
+          try{c.markers=this.findMarkers(c.frame,1600);c.score=this.frameQuality(c.frame,c.markers);}catch(_){}
         }
         candidates.sort((a,b)=>Number(!!b.markers)-Number(!!a.markers)||b.score-a.score);
       }
@@ -302,8 +311,8 @@
           const bw=maxX-minX+1,bh=maxY-minY+1;
           const fill=area/(bw*bh),ratio=bw/bh;
           const soft=mode==='adaptive-soft';
-          if(area<(soft?9:14)||Math.min(bw,bh)<(soft?3:4)||Math.max(bw,bh)>Math.min(w,h)*.115||
-             ratio<.48||ratio>2.05||fill<(soft?.49:.57)||area>Math.min(w,h)**2*.014)continue;
+          if(area<(soft?7:12)||Math.min(bw,bh)<3||Math.max(bw,bh)>Math.min(w,h)*.115||
+             ratio<.42||ratio>2.38||fill<(soft?.46:.54)||area>Math.min(w,h)**2*.014)continue;
           add({x:(minX+maxX)/2,y:(minY+maxY)/2,side:Math.sqrt(area),fill,area});
         }
         if(candidates.length>=4) {
@@ -328,7 +337,7 @@
         points.sort((p,q)=>Math.atan2(p.y-center.y,p.x-center.x)-Math.atan2(q.y-center.y,q.x-center.x));
         const sides=points.map((p,i)=>distance(p,points[(i+1)%4]));
         const short=Math.min(...sides),long=Math.max(...sides);
-        if(short<Math.min(w,h)*.20||long/short>2.8||
+        if(short<Math.min(w,h)*.17||long/short>3.0||
           sides[0]/sides[2]<.43||sides[0]/sides[2]>2.3||
           sides[1]/sides[3]<.43||sides[1]/sides[3]>2.3)continue;
         const sizes=points.map(p=>p.side),meanSize=sizes.reduce((t,n)=>t+n,0)/4;
@@ -340,7 +349,7 @@
           if((q.x-p.x)*(r.y-q.y)-(q.y-p.y)*(r.x-q.x)<=0)convex=false;
         }
         area=Math.abs(area)/2;
-        if(!convex||area<w*h*.075)continue;
+        if(!convex||area<w*h*.055)continue;
         const relative=meanSize/short;
         const fit=Math.abs(relative-30/896);
         const fill=points.reduce((t,p)=>t+p.fill,0)/4;
@@ -807,7 +816,7 @@
         const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
         return {choice:b.choice,score:metric.score,metric};
       })}));
-      const markThreshold=.038,lightMarkThreshold=.075,strongMarkThreshold=.10,discriminationMargin=.030;
+      const markThreshold=.030,lightMarkThreshold=.065,strongMarkThreshold=.09,discriminationMargin=.024;
       const noise=0,globalBase=0;
 
       const detected = [];
@@ -829,18 +838,18 @@
         const scores = row.raw.map(x => ({...x,rawScore:x.score})).sort((a,b)=>b.score-a.score);
         const best=scores[0], second=scores[1];
         const margin=best.score-second.score;
-        const plausible=x=>{const m=x.metric;return m.coherentCoverage>=.040&&m.connected>=.030&&m.meanContrast>=.005&&m.markMean>=.025;};
+        const plausible=x=>{const m=x.metric;return m.coherentCoverage>=.030&&m.connected>=.025&&m.meanContrast>=.004&&m.markMean>=.023;};
         const confident=x=>{const m=x.metric;return plausible(x)&&(
           // Partial blue ballpoint fills and white gaps are accepted.
-          (m.blueCoverage>=.13&&m.blueStrongCoverage>=.055&&m.coherentCoverage>=.105&&m.connected>=.065)||
+          (m.blueCoverage>=.09&&m.blueStrongCoverage>=.035&&m.coherentCoverage>=.075&&m.connected>=.045)||
           // Faint but broadly distributed pencil.
-          (m.coherentCoverage>=.30&&m.connected>=.13&&m.markMean>=Math.max(.033,m.cutoff/Math.max(65,m.paper-20)*1.22))||
+          (m.coherentCoverage>=.24&&m.connected>=.10&&m.markMean>=Math.max(.029,m.cutoff/Math.max(65,m.paper-20)*1.12))||
           // Incomplete, uneven shading, including separated strokes.
-          (m.coherentCoverage>=.13&&m.connected>=.065&&m.markMean>=.065&&m.meanContrast>=.012)||
+          (m.coherentCoverage>=.10&&m.connected>=.05&&m.markMean>=.058&&m.meanContrast>=.009)||
           // A small, darker, coherent mark (roughly a tenth of the writable area).
-          (m.strongCoverage>=.060&&m.coherentCoverage>=.07&&m.connected>=.045&&m.markMean>=.15&&m.meanContrast>=.014)
+          (m.strongCoverage>=.045&&m.coherentCoverage>=.055&&m.connected>=.035&&m.markMean>=.13&&m.meanContrast>=.011)
         );};
-        const separated=margin>=discriminationMargin&&best.score>=second.score*1.40;
+        const separated=margin>=discriminationMargin&&best.score>=second.score*1.35;
         let answer='',state='blank';
         if(confident(best)&&confident(second)){
           state='multiple';
@@ -850,7 +859,7 @@
           // Very weak stray traces stay in review rather than forcing a letter.
           const competing=plausible(second)&&second.score>=Math.max(.065,best.score*.25);
           state=confident(best)&&separated&&!competing?'ok':'low';
-        }else if(best.score>=markThreshold&&best.metric.meanContrast>=.009){
+        }else if(best.score>=markThreshold&&best.metric.meanContrast>=.007){
           answer=separated?best.choice:'';state='low';
         }
         const alignmentConfidence = rowOffsets.get(row.item.number).score;
