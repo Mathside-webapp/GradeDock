@@ -786,3 +786,29 @@ body.gd-camera-fullview-active{overflow:hidden!important;overscroll-behavior:non
 /* Fixed wide camera view: preserve the entire uncropped camera frame. */
 .camera-stage.camera-landscape{aspect-ratio:4/3!important;width:100%!important;max-width:100%!important;}
 .camera-stage.camera-landscape #cameraVideo{object-fit:contain!important;object-position:center!important;}
+
+/* GradeDock — larger inline mobile camera preview; preserve the uncropped feed. */
+@media (max-width:760px) {
+  #page-scan { padding-inline:6px; }
+  #page-scan .scan-layout { grid-template-columns:minmax(0,1fr); }
+  #page-scan .scan-control-panel { min-width:0; }
+  #cameraMode.scan-mode { padding:10px 6px 14px; }
+  #cameraMode .camera-stage.camera-landscape {
+    width:100%!important;
+    max-width:100%!important;
+    max-height:none!important;
+    margin:0!important;
+    border-radius:12px!important;
+  }
+  #cameraMode .camera-stage #cameraVideo {
+    object-fit:contain!important;
+    object-position:center!important;
+  }
+}
+@media (max-width:760px) and (orientation:portrait) {
+  #cameraMode .camera-stage.camera-landscape {
+    aspect-ratio:auto!important;
+    height:clamp(320px,62vh,560px)!important;
+    height:clamp(320px,62svh,560px)!important;
+  }
+}
