@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/favicon-32.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="css/styles.css?v=production-20261207-four-corner-squares" />
+  <link rel="stylesheet" href="css/styles.css?v=production-20261207-rectified-omr" />
   <link rel="stylesheet" href="css/pwa.css?v=1" />
 <link rel="stylesheet" href="css/designer.css?v=production-20261202-text-boxes">
 <link rel="stylesheet" href="css/exam-wizard.css?v=production-20261201">
@@ -139,8 +139,15 @@
           <section class="panel scan-preview-panel">
             <div class="panel-head"><div><h3>Recognition preview</h3><p id="scanStatusText">Choose a section and exam, then capture or upload a sheet.</p></div><span id="scanConfidence" class="badge neutral">Waiting</span></div>
             <div id="scanPhotoArea" class="scan-photo-area hidden" aria-label="Photo being scanned">
-              <div class="scan-photo-heading"><strong id="scanPhotoTitle">Photo received</strong><span id="scanPhotoMeta"></span><button id="toggleScanPhotoBtn" class="btn btn-soft btn-compact" type="button" aria-pressed="true">Show original</button></div>
-              <canvas id="scanPhotoPreview" aria-label="Captured or uploaded answer-sheet picture"></canvas>
+              <div class="scan-photo-heading"><strong id="scanPhotoTitle">Photo received</strong><span id="scanPhotoMeta"></span></div>
+              <div class="scan-debug-tools">
+                <label for="scanViewMode">Scan image view</label>
+                <select id="scanViewMode"><option value="original">Original photo</option><option value="enhanced">Enhanced photo</option><option value="corrected" disabled>Straightened sheet</option><option value="normalized" disabled>Normalized sheet</option><option value="diagnostic" disabled>Bubble detection</option></select>
+                <button id="scanDebugDownload" class="btn btn-soft btn-compact" type="button">Download image</button>
+                <button id="scanDebugRetry" class="btn btn-soft btn-compact" type="button">Retry photo</button>
+              </div>
+              <p id="scanDebugLegend" class="scan-debug-legend hidden"><span style="color:#166534">Green: recognized</span> · <span style="color:#b45309">Orange: review</span> · <span style="color:#b91c1c">Red: multiple</span> · <span style="color:#1d4ed8">Blue: detected location</span>. Percentages show measured ink coverage, not accuracy.</p>
+              <div class="scan-debug-scroll"><canvas id="scanPhotoPreview" aria-label="Captured or uploaded answer-sheet picture"></canvas></div>
             </div>
             <div id="scanIssuePanel" class="scan-issue-panel hidden" role="alert">
               <strong id="scanIssueTitle">Could not read this answer sheet</strong>
@@ -216,12 +223,12 @@
   <script src="js/config.js"></script>
   <script src="js/sheet.js?v=production-20261203-written-groups"></script>
   <script src="js/excel.js?v=production-20261201"></script>
-  <script src="js/scanner.js?v=production-20261207-edge-tracer"></script>
+  <script src="js/scanner.js?v=production-20261207-rectified-omr"></script>
   <script src="js/store.js?v=production-20261203-written-groups"></script>
   <script src="js/roster-import.js?v=4"></script>
   <script src="js/item-analysis.js?v=1"></script>
   <script src="js/designer.js?v=production-20261203-written-groups-v2"></script>
-  <script src="js/app.js?v=production-20261207-four-corner-squares"></script>
+  <script src="js/app.js?v=production-20261207-rectified-omr"></script>
   <script src="js/ui-extras.js?v=2"></script>
   <script src="js/pwa.js?v=1"></script>
 </body>
