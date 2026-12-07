@@ -1079,6 +1079,74 @@
     document.head.appendChild(script);
   }
 
+  // Image edits share the same result object as the review list and save path.
+  function editableDiagnosticRows(source,scan){
+    if(!source?.diagnostics||!scan||scan.diagnostics!==source.diagnostics)return [];
+    return source.diagnostics.rows.filter(row=>row.bubbles.length&&scan.answers.some(a=>a.question===row.question&&!a.identification&&!a.manualOnly));
+  }
+
+  function findImageBubble(rows,x,y,scale){
+    let hit=null,nearest=Infinity;
+    for(const row of rows)for(const bubble of row.bubbles){
+      const p=bubble.location;if(!p)continue;
+      const distance=Math.hypot(x-p.x,y-p.y);
+      const radius=Math.max(p.r+5,Math.min(30,14/Math.max(.1,scale)));
+      if(distance<=radius&&distance<nearest){nearest=distance;hit={question:row.question,choice:bubble.choice};}
+    }
+    return hit;
+  }
+
+  function applyImageAnswer(scan,source,question,choice){
+    if(!editableDiagnosticRows(source,scan).some(row=>row.question===question))return null;
+    const answer=scan.answers.find(a=>a.question===question);
+    const choices=window.GradeDockSheet.choicesFor(scan.exam,question);
+    if(choice!==''&&!choices.includes(choice))return null;
+    answer.answer=choice;answer.state='ok';answer.tentative=false;answer.teacherEdited=true;
+    answer.isCorrect=window.GradeDockSheet.matchesAnswer(choice,answer.key,false);
+    return answer;
+  }
+
+  function selectImageAnswer(question,choice){
+    const source=state.lastScanSource,scan=state.scan;
+    const a=applyImageAnswer(scan,source,question,choice);
+    if(!a)return;
+    source.selectedQuestion=question;
+    const sel=$(`[data-review="${question}"]`);
+    if(sel){sel.value=a.answer;sel.dataset.teacherEdited='1';}
+    const chip=$(`[data-answer-chip="${question}"]`);
+    if(chip){
+      chip.classList.remove('uncertain','needs-confirm','correct','wrong');
+      chip.classList.add(a.isCorrect?'correct':'wrong');
+      const status=chip.querySelector('[data-review-status]');
+      if(status)status.textContent=a.answer?(a.isCorrect?'✓ Correct — teacher checked':'✕ Key: '+a.key):'Blank confirmed';
+      chip.querySelector('[data-confirm-review]')?.remove();
+    }
+    recalcScan();
+  }
+
+  function updateImageEditTools(source,mode){
+    const rows=editableDiagnosticRows(source,state.scan);
+    const visible=mode==='diagnostic'&&rows.length>0;
+    const tools=$('#scanImageEditTools'),select=$('#scanImageQuestion'),choices=$('#scanImageChoices');
+    tools.classList.toggle('hidden',!visible);
+    $('#scanPhotoPreview').classList.toggle('editable-bubbles',visible);
+    if(!visible)return;
+    if(!rows.some(r=>r.question===source.selectedQuestion)){
+      source.selectedQuestion=rows.find(r=>state.scan.answers.find(a=>a.question===r.question)?.state!=='ok')?.question||rows[0].question;
+    }
+    const value=String(source.selectedQuestion);
+    const options=rows.map(r=>'<option value="'+r.question+'">Item '+r.question+'</option>').join('');
+    if(select.dataset.items!==options){select.innerHTML=options;select.dataset.items=options;}
+    select.value=value;
+    const row=state.scan.answers.find(a=>a.question===source.selectedQuestion);
+    const labels=window.GradeDockSheet.choicesFor(state.scan.exam,row.question);
+    choices.innerHTML=[...labels,''].map(c=>{
+      const selected=row.answer===c&&row.state==='ok';
+      return '<button type="button" class="btn btn-soft scan-image-choice'+(selected?' selected':'')+'" data-image-choice="'+esc(c)+'" aria-pressed="'+selected+'">'+(c||'Blank')+'</button>';
+    }).join('');
+    $('#scanImageEditStatus').textContent='Item '+row.question+' · '+(row.answer||'Blank')+(row.state==='ok'?' — confirmed':' — needs review')+' · Score '+state.scan.correct+'/'+state.scan.total;
+  }
+
   function diagnosticCanvas(source){
     const debug=source.diagnostics;
     if(!debug?.corrected)return null;
@@ -1089,14 +1157,20 @@
     for(const m of debug.markers){
       ctx.strokeStyle='#2563eb';ctx.strokeRect(m.x-19,m.y-19,38,38);
     }
-    for(const row of debug.rows){
+    const activeScan=state.scan?.diagnostics===debug?state.scan:null;
+    const current=new Map((activeScan?.answers||[]).filter(a=>!a.manualOnly&&!a.identification).map(a=>[a.question,a]));
+    for(const original of debug.rows){
+      const a=current.get(original.question),row=a?{...original,answer:a.answer,state:a.state,teacherEdited:a.teacherEdited}:original;
       for(const b of row.bubbles){
         const p=b.location;if(!p)continue;
         const chosen=row.answer===b.choice;
         ctx.strokeStyle=chosen?(row.state==='ok'?'#16a34a':'#d97706'):row.state==='multiple'&&b.score>.065?'#dc2626':'#2563eb';
-        ctx.beginPath();ctx.arc(p.x,p.y,p.r+3,0,Math.PI*2);ctx.stroke();
+        ctx.lineWidth=chosen?3.6:2;
+        ctx.beginPath();ctx.arc(p.x,p.y,p.r+3,0,Math.PI*2);
+        if(chosen&&row.state==='ok'){ctx.fillStyle='rgba(22,163,74,.16)';ctx.fill();}
+        ctx.stroke();
         if(chosen||row.state==='multiple'){
-          ctx.fillStyle=ctx.strokeStyle;ctx.fillText(b.choice+' '+Math.round(b.coverage*100)+'%',p.x,p.y-p.r-5);
+          ctx.fillStyle=ctx.strokeStyle;ctx.fillText(b.choice+' '+Math.round(b.coverage*100)+'%'+(chosen&&row.teacherEdited?' ✓':''),p.x,p.y-p.r-5);
         }
       }
       const p=row.bubbles[0]?.location;
@@ -1131,6 +1205,9 @@
     $('#scanDebugLegend').classList.toggle('hidden',mode!=='diagnostic');
     $('#scanPhotoArea').classList.toggle('debug-view',mode==='diagnostic'||mode==='corrected'||mode==='normalized');
     $('#scanDebugDownload').disabled=false;
+    updateImageEditTools(source,mode);
+    $('#scanImageZoom').value=String(source.zoom||100);
+    preview.style.setProperty('--scan-zoom',String((source.zoom||100)/100));
   }
 
   function downloadScanView(){
@@ -1152,7 +1229,7 @@
     saved.width = canvas.width;
     saved.height = canvas.height;
     saved.getContext('2d').drawImage(canvas, 0, 0);
-    state.lastScanSource = {canvas:saved, blob, enhancedCanvas:null, viewMode:'original', diagnostics:null};
+    state.lastScanSource = {canvas:saved, blob, enhancedCanvas:null, viewMode:'original', diagnostics:null,selectedQuestion:null,zoom:100};
     // Apply the same image enhancement as the grader, and show what it sees.
     // This never overwrites the original image used for student-name reading.
     state.lastScanSource.enhancedCanvas=window.GradeDockScanner.enhanceForScanning(saved);
@@ -1353,7 +1430,7 @@
     $$('[data-review]').forEach(sel => sel.onchange = () => {
       const a = r.answers.find(x => x.question == sel.dataset.review);
       if (!a) return;
-      a.answer = sel.value;
+      a.answer = sel.value;a.teacherEdited=true;
       // A highlighted item stays unresolved until the teacher explicitly confirms it.
       if (a.state === 'ok') {
         a.isCorrect = window.GradeDockSheet.matchesAnswer(a.answer,a.key,a.identification);
@@ -1363,6 +1440,7 @@
         a.isCorrect = false;
         const status = $(`[data-review-status="${a.question}"]`);
         if (status) status.textContent = a.answer ? `Selected ${a.answer} — press ✓ Confirm` : 'Selected Blank — press ✓ Confirm';
+        if(state.lastScanSource?.viewMode==='diagnostic')drawScanPhotoPreview();
       }
     });
 
@@ -1406,6 +1484,7 @@
 
     $('#retryScanBtn').onclick = retryScan;
     $('#saveScanBtn').onclick = saveScan;
+    if(state.lastScanSource?.diagnostics)drawScanPhotoPreview();
   }
 
   function openHandwritingZoom(crop,question,key,onGrade){
@@ -1441,6 +1520,8 @@
     r.correct = r.answers.filter(a => a.isCorrect).length;
     r.uncertain = r.answers.filter(a => a.state !== 'ok').length;
     r.percentage = Math.round(r.correct / r.total * 10000) / 100;
+    r.confidence = Math.round((r.total-r.uncertain)/r.total*100);
+    if(state.lastScanSource?.viewMode==='diagnostic')drawScanPhotoPreview();
     $('#liveScore').textContent = `${r.correct}/${r.total}`;
     $('#livePct').textContent = `${r.percentage}%`;
     const ring = $('.score-ring');
@@ -1990,6 +2071,17 @@
       if(!state.lastScanSource)return;
       state.lastScanSource.viewMode=$('#scanViewMode').value;drawScanPhotoPreview();
     };
+    $('#scanPhotoPreview').addEventListener('click',event=>{
+      const source=state.lastScanSource;if(source?.viewMode!=='diagnostic')return;
+      const rows=editableDiagnosticRows(source,state.scan);if(!rows.length)return;
+      const canvas=event.currentTarget,rect=canvas.getBoundingClientRect(),image=source.diagnostics.corrected;
+      if(!rect.width||!rect.height)return;
+      const hit=findImageBubble(rows,(event.clientX-rect.left)*image.width/rect.width,(event.clientY-rect.top)*image.height/rect.height,rect.width/image.width);
+      if(hit)selectImageAnswer(hit.question,hit.choice);
+    });
+    $('#scanImageQuestion').onchange=()=>{const source=state.lastScanSource;if(source){source.selectedQuestion=Number($('#scanImageQuestion').value);updateImageEditTools(source,source.viewMode);}};
+    $('#scanImageChoices').onclick=event=>{const button=event.target.closest('[data-image-choice]');if(button&&state.lastScanSource)selectImageAnswer(state.lastScanSource.selectedQuestion,button.dataset.imageChoice);};
+    $('#scanImageZoom').oninput=event=>{const source=state.lastScanSource;if(source){source.zoom=Number(event.target.value);$('#scanPhotoPreview').style.setProperty('--scan-zoom',String(source.zoom/100));}};
     $('#scanDebugDownload').onclick=downloadScanView;
     $('#scanDebugRetry').onclick=()=>$('#retryPhotoBtn').click();
     $('#retryPhotoBtn').onclick = async () => {
