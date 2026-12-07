@@ -1776,39 +1776,45 @@
 
   // Draw the guide in video coordinates, matching object-fit:contain exactly.
   function setCameraAssistStatus(status = {}, visible = true) {
-    const box = $('#cameraEdgeGuide'), video = $('#cameraVideo');
-    const polygon = $('#cameraEdgePolygon'), live = $('#cameraEdgeStatus');
-    if (!box || !video || !polygon) return;
-    if (!visible) {
+    const box=$('#cameraEdgeGuide'),video=$('#cameraVideo'),live=$('#cameraEdgeStatus');
+    const corners=['TL','TR','BL','BR'].map(id=>$('#cameraCorner'+id));
+    if(!box||!video||corners.some(c=>!c))return;
+    if(!visible){
       box.classList.add('hidden');
-      if(live) live.textContent = '';
+      if(live)live.textContent='';
       return;
     }
-    const w = video.videoWidth || 1000, h = video.videoHeight || 1414;
-    box.setAttribute('viewBox', `0 0 ${w} ${h}`);
-    const ready = status.ready === true && status.state === 'ready';
+    const w=video.videoWidth||1000,h=video.videoHeight||1414;
+    box.setAttribute('viewBox',`0 0 ${w} ${h}`);
+    const ready=status.ready===true&&status.state==='ready'&&Array.isArray(status.outline)&&
+      status.outline.length===4&&status.outline.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y));
     let points;
-    if(ready && Array.isArray(status.outline) && status.outline.length===4 &&
-       status.outline.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))){
-      const cx=status.outline.reduce((s,p)=>s+p.x,0)/4;
-      const cy=status.outline.reduce((s,p)=>s+p.y,0)/4;
-      const bound=v=>Math.max(.012,Math.min(.988,v));
-      // Registration squares are inset from the paper edge. Expand slightly
-      // so the unobtrusive tracer sits outside the printed marks.
-      points=[0,1,3,2].map(i=>[bound(cx+(status.outline[i].x-cx)*1.09)*w,
-                                   bound(cy+(status.outline[i].y-cy)*1.09)*h]);
-    } else {
-      // An A-series portrait paper guide, fitted inside the uncropped frame.
+    if(ready){
+      // Each square follows its own detected registration marker.
+      points=status.outline.map(p=>[p.x*w,p.y*h]);
+    }else{
+      // Fixed alignment targets match the four printed registration squares.
       const rw=Math.min(w*.88,h*.88*1000/1414),rh=rw*1414/1000;
       const x=(w-rw)/2,y=(h-rh)/2;
-      points=[[x,y],[x+rw,y],[x+rw,y+rh],[x,y+rh]];
+      points=[[x+.052*rw,y+.0368*rh],[x+.948*rw,y+.0368*rh],
+              [x+.052*rw,y+.9632*rh],[x+.948*rw,y+.9632*rh]];
     }
-    polygon.setAttribute('points',points.map(p=>p.join(',')).join(' '));
+    const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+    const short=Math.min(distance(points[0],points[1]),distance(points[2],points[3]),
+                         distance(points[0],points[2]),distance(points[1],points[3]));
+    const side=Math.max(Math.min(w,h)*.027,Math.min(Math.min(w,h)*.065,short*.085));
+    const clamp=(v,max)=>Math.max(0,Math.min(max,v));
+    corners.forEach((corner,i)=>{
+      corner.setAttribute('x',clamp(points[i][0]-side/2,w-side));
+      corner.setAttribute('y',clamp(points[i][1]-side/2,h-side));
+      corner.setAttribute('width',side);
+      corner.setAttribute('height',side);
+    });
     box.classList.toggle('is-ready',ready);
     box.classList.remove('hidden');
     const stateName=ready?'ready':'not-ready';
     if(cameraAssistLastState!==stateName){
-      if(live) live.textContent=ready?'Ready to capture':'Not ready to capture';
+      if(live)live.textContent=ready?'Ready to capture':'Not ready to capture';
       if(ready&&navigator.vibrate){try{navigator.vibrate(35);}catch(_){}}
     }
     cameraAssistLastState=stateName;
@@ -1950,7 +1956,7 @@
         startBtn.textContent = 'Restart camera';
         if (help) help.textContent = 'Need another method? You can take a photo with your device camera instead.';
         startCameraAssist();
-        $('#scanStatusText').textContent = 'Camera ready. Align the paper inside the red outline. Green means ready to capture.';
+        $('#scanStatusText').textContent = 'Camera ready. Align the four printed marks with the red corner squares. Green means ready to capture.';
       } catch (err) {
         stopCameraAssist();
         startBtn.textContent = 'Start camera';
