@@ -543,6 +543,40 @@
       return result;
     },
 
+    // Produce an upright color image in the exact coordinates of the saved sheet.
+    // OpenCV is optional; the identical inverse transform has a local JS fallback.
+    rectifySheet(canvas,L,H,orientation) {
+      const w=Math.round(L.width||1000),h=Math.round(L.height||1414);
+      const corners=L.markers.map(m=>[m.x,m.y]);
+      const source=corners.map(([x,y])=>{const p=this.transformCanonicalPoint(x,y,orientation);const q=this.map(H,p.x,p.y);return [q.x,q.y];});
+      const M=this.solveHomography(corners,source);
+      const out=document.createElement('canvas');out.width=w;out.height=h;
+      const cv=window.GradeDockCV||window.cv;
+      if(cv&&typeof cv.matFromArray==='function'&&typeof cv.warpPerspective==='function'){
+        let input,output,m;
+        try{
+          input=cv.imread(canvas);output=new cv.Mat();m=cv.matFromArray(3,3,cv.CV_64F,M);
+          cv.warpPerspective(input,output,m,new cv.Size(w,h),cv.INTER_LINEAR|cv.WARP_INVERSE_MAP,cv.BORDER_CONSTANT,new cv.Scalar(255,255,255,255));
+          cv.imshow(out,output);return {canvas:out,engine:'OpenCV'};
+        }catch(_){ /* A failed optional library must never block scanning. */ }
+        finally{for(const mat of [input,output,m])mat?.delete?.();}
+      }
+      const sw=canvas.width,sh=canvas.height,src=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,sw,sh).data;
+      const c=out.getContext('2d',{willReadFrequently:true}),image=c.createImageData(w,h),d=image.data;
+      for(let y=0;y<h;y++){
+        let nx=M[1]*y+M[2],ny=M[4]*y+M[5],den=M[7]*y+M[8];
+        for(let x=0;x<w;x++,nx+=M[0],ny+=M[3],den+=M[6]){
+          const i=(y*w+x)*4,sx=nx/den,sy=ny/den;
+          if(!Number.isFinite(sx)||!Number.isFinite(sy)||sx<0||sy<0||sx>sw-1||sy>sh-1){d[i]=d[i+1]=d[i+2]=d[i+3]=255;continue;}
+          const x0=Math.floor(sx),y0=Math.floor(sy),x1=Math.min(sw-1,x0+1),y1=Math.min(sh-1,y0+1),fx=sx-x0,fy=sy-y0;
+          const a=(y0*sw+x0)*4,b=(y0*sw+x1)*4,e=(y1*sw+x0)*4,f=(y1*sw+x1)*4;
+          for(let k=0;k<3;k++)d[i+k]=((src[a+k]*(1-fx)+src[b+k]*fx)*(1-fy)+(src[e+k]*(1-fx)+src[f+k]*fx)*fy);
+          d[i+3]=255;
+        }
+      }
+      c.putImageData(image,0,0);return {canvas:out,engine:'Local JS'};
+    },
+
     analyze(canvas, exam, answerKey=[], options={}) {
       const markers = options.markers || this.findMarkers(canvas);
       if (!Array.isArray(markers) || markers.length !== 4 || markers.some(p => !Number.isFinite(p.x)||!Number.isFinite(p.y))) {
@@ -562,10 +596,10 @@
       const enhanced=this.enhanceForScanning(canvas);
       const ctx = enhanced.getContext('2d', { willReadFrequently: true });
       const image = ctx.getImageData(0, 0, enhanced.width, enhanced.height);
-      const pix = image.data;
+      let pix = image.data;
       // The enhanced copy reveals faint outlines, but its local-contrast filter
       // also exaggerates JPEG halos. Never use it for choosing a filled letter.
-      const rawPix = canvas.getContext('2d', { willReadFrequently: true })
+      let rawPix = canvas.getContext('2d', { willReadFrequently: true })
         .getImageData(0, 0, canvas.width, canvas.height).data;
 
       // Registration is geometric. Never require OCR of tiny item numbers:
@@ -689,10 +723,14 @@
       const normalOrientationScore=orientationCandidates.find(x=>x.transform==='identity').score;
       const mirroredOrientationScore=orientationCandidates.find(x=>x.transform==='mirror0').score;
 
-      const mapCanonical = (x, y) => {
-        const t = this.transformCanonicalPoint(x, y, orientationTransform);
-        return this.map(H, t.x, t.y);
-      };
+      // All bubble measurements now use a real rectified image, rather than
+      // sampling a differently skewed source position for each pixel.
+      const rectified=this.rectifySheet(canvas,L,H,orientationTransform);
+      canvas=rectified.canvas;
+      rawPix=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
+      const normalized=this.enhanceForScanning(canvas);
+      pix=normalized.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
+      const mapCanonical=(x,y)=>({x,y});
 
       // Register the printed circle outlines, never the student's chosen answer.
       // Row and individual-circle offsets stay below half the choice spacing.
@@ -700,13 +738,19 @@
       const bubbleOffsets = new Map();
       let alignedRows = 0;
       const ringDirections=Array.from({length:24},(_,k)=>[Math.cos(k*Math.PI/12),Math.sin(k*Math.PI/12)]);
-      const ringFit=(b,ox,oy)=>{
-        let sum=0;const cx=b.x+ox,cy=b.y+oy,r=b.r||12;
+      // Fit actual circular ink contours around expected positions. A radial
+      // peak across many angles is stronger evidence than a single dark pixel.
+      const ringFit=(b,ox,oy,radius=b.r||12)=>{
+        const cx=b.x+ox,cy=b.y+oy,r=radius,peaks=[];
         for(const [co,si] of ringDirections){
-          const inner=mapCanonical(cx+co*r,cy+si*r),outer=mapCanonical(cx+co*(r+4),cy+si*(r+4));
-          sum+=(grayAtSource(outer.x,outer.y)-grayAtSource(inner.x,inner.y));
+          const at=d=>grayAtSource(cx+co*d,cy+si*d);
+          const dark=Math.min(at(r-.8),at(r),at(r+.8));
+          const outside=(at(r+3)+at(r+4.5))*.5;
+          peaks.push(Math.max(0,outside-dark)/255);
         }
-        return sum/(24*255);
+        // Lower quartile guards against matching text or one-sided shadows.
+        const sorted=peaks.sort((a,b)=>a-b);
+        return .65*sorted.reduce((a,b)=>a+b,0)/sorted.length+.35*sorted[5];
       };
       // Paper curl can move a row more than a few pixels after a four-corner
       // warp. Search less than half a row/choice spacing, then refine each ring.
@@ -722,7 +766,7 @@
         // On a well-aligned sheet the local 3x3 fit is enough. Full search is
         // retained for weak rings, paper curl and camera perspective errors.
         for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)evaluate(ox,oy);
-        if(best.score<.48){
+        if(best.score<.30){
           for(let oy=-maxY;oy<=maxY;oy+=2)for(let ox=L.custom?-6:-16;ox<=(L.custom?6:16);ox+=2)evaluate(ox,oy);
           const coarse={...best};
           for(let oy=coarse.y-1;oy<=coarse.y+1;oy++)for(let ox=coarse.x-1;ox<=coarse.x+1;ox++)evaluate(ox,oy);
@@ -736,8 +780,15 @@
             const score=ringFit(bubble,best.x+dx,best.y+dy)-.001*(dx*dx+dy*dy);
             if(score>fit.score)fit={score,x:best.x+dx,y:best.y+dy};
           }};
-          refine(1);if(fit.score<.48)refine(3,true);
-          bubbleOffsets.set(bubble,fit);
+          refine(1);if(fit.score<.30)refine(3,true);
+          const nominal=bubble.r||12;
+          let radius=nominal,contour=fit.score;
+          for(const r of [nominal-1,nominal+1]){
+            if(r<5)continue;
+            const v=ringFit(bubble,fit.x,fit.y,r)-.012;
+            if(v>contour){contour=v;radius=r;}
+          }
+          bubbleOffsets.set(bubble,{...fit,score:contour,radius});
         }
       }
       // Scan each printed number's row independently. The expected number is
@@ -760,7 +811,7 @@
         pts.push([dx/12,dy/12,(dy>=0?2:0)+(dx>=0?1:0),(dy+10)*21+dx+10]);
       }return pts;});
       const bubbleInk=(cx,cy,offset,b)=>{
-        const radius=b.r||12, sample=(dx,dy)=>{
+        const radius=offset.radius||b.r||12, sample=(dx,dy)=>{
           const p=mapCanonical(cx+offset.x+dx,cy+offset.y+dy);
           return [grayAtSource(p.x,p.y,rawPix),blueAtSource(p.x,p.y)];
         };
@@ -772,7 +823,7 @@
           if(Math.abs(co)<.35)continue;
           const [gray,blue]=sample((radius+5)*co,(radius+5)*si);bg.push(gray);bgBlue.push(blue);
         }
-        const paper=quantile(bg,.55), spread=quantile(bg,.8)-quantile(bg,.35);
+        const paper=quantile(bg,.65), spread=quantile(bg,.8)-quantile(bg,.35);
         const span=Math.max(65,paper-20);
         const paperBlue=quantile(bgBlue,.5),blueSpread=quantile(bgBlue,.8)-quantile(bgBlue,.2),blueCutoff=Math.max(10,blueSpread*1.25+7);
         const cutoff=Math.max(4,span*.021,Math.min(25,spread*.75+3));
@@ -815,7 +866,8 @@
       };
       const measured=L.items.map(item=>({item,raw:item.bubbles.map(b=>{
         const metric=bubbleInk(b.x,b.y,bubbleOffsets.get(b),b);
-        return {choice:b.choice,score:metric.score,metric};
+        const fit=bubbleOffsets.get(b);
+        return {choice:b.choice,score:metric.score,metric,location:{x:b.x+fit.x,y:b.y+fit.y,r:fit.radius||b.r||12,fit:fit.score}};
       })}));
       const markThreshold=.030,lightMarkThreshold=.065,strongMarkThreshold=.09,discriminationMargin=.024;
       const noise=0,globalBase=0;
@@ -864,7 +916,7 @@
           answer=separated?best.choice:'';state='low';
         }
         const alignmentConfidence = rowOffsets.get(row.item.number).score;
-        if (alignmentConfidence <= .10 || orientationAmbiguous) {
+        if (alignmentConfidence <= .10 || orientationAmbiguous || (answer && (best.location?.fit||0)<.08)) {
           // Keep a tentative filled A-D letter if only this row's thin printed
           // outline was faint. It is NEVER automatically scored: the teacher
           // must confirm the numbered row manually. If page orientation is
@@ -896,6 +948,7 @@
       }
 
       const confidence = Math.round(100 * (L.items.length - uncertain) / L.items.length);
+      const diagnostics={corrected:rectified.canvas,normalized,engine:rectified.engine,markers:L.markers,orientation:orientationTransform,rows:detected.map(row=>({question:row.question,answer:row.answer,state:row.state,bubbles:row.scores.map(b=>({choice:b.choice,score:b.score,coverage:b.metric.coverage,location:b.location}))}))};
       return {
         markers,
         answers: detected,
@@ -909,7 +962,8 @@
         cameraMirrorCorrected: orientationTransform !== 'identity',
         orientationAmbiguous,
         nameRegion:L.nameRegion||null,
-        readingMode: 'numbered-rows',
+        readingMode: 'rectified-contour-rows',
+        diagnostics,
         layoutUncertain,
         requiresIndividualReview: layoutUncertain || orientationAmbiguous || detected.some(row => row.rowConfidence <= 10),
         orientationScores: { normal: normalOrientationScore, mirrored: mirroredOrientationScore },
