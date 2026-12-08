@@ -824,7 +824,8 @@ body.gd-camera-fullview-active{overflow:hidden!important;overscroll-behavior:non
   stroke-linejoin:round;vector-effect:non-scaling-stroke;
   transition:stroke .12s ease;
 }
-.camera-stage .camera-edge-guide.is-ready .camera-corner{stroke:rgba(34,197,94,.88)}
+/* Keep the ready-to-capture view unobstructed; red guides return if alignment is lost. */
+.camera-stage .camera-edge-guide.is-ready .camera-corner{visibility:hidden}
 .camera-edge-status{
   position:absolute;width:1px;height:1px;overflow:hidden;
   clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;
