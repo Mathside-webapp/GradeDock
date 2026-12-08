@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/favicon-32.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="css/styles.css?v=production-20261208-clean-ready-camera" />
+  <link rel="stylesheet" href="css/styles.css?v=production-20261208-quick-manual-grading" />
   <link rel="stylesheet" href="css/pwa.css?v=1" />
 <link rel="stylesheet" href="css/designer.css?v=production-20261202-text-boxes">
 <link rel="stylesheet" href="css/exam-wizard.css?v=production-20261201">
@@ -139,16 +139,18 @@
           <section class="panel scan-preview-panel">
             <div class="panel-head"><div><h3>Recognition preview</h3><p id="scanStatusText">Choose a section and exam, then capture or upload a sheet.</p></div><span id="scanConfidence" class="badge neutral">Waiting</span></div>
             <div id="scanPhotoArea" class="scan-photo-area hidden" aria-label="Photo being scanned">
-              <div class="scan-photo-heading"><strong id="scanPhotoTitle">Photo received</strong><span id="scanPhotoMeta"></span></div>
-              <div class="scan-debug-tools">
-                <label for="scanViewMode">Scan image view</label>
-                <select id="scanViewMode"><option value="original">Original photo</option><option value="enhanced">Enhanced photo</option><option value="corrected" disabled>Straightened sheet</option><option value="normalized" disabled>Normalized sheet</option><option value="diagnostic" disabled>Bubble detection</option></select>
-                <button id="scanDebugDownload" class="btn btn-soft btn-compact" type="button">Download image</button>
-                <button id="scanDebugRetry" class="btn btn-soft btn-compact" type="button">Retry photo</button>
-              </div>
-              <div id="scanImageEditTools" class="scan-image-edit hidden"><p><strong>Tap an answer bubble on the paper to select or correct it.</strong> Or select an item and choose its answer below.</p><div class="scan-image-edit-row"><label for="scanImageQuestion">Item</label><select id="scanImageQuestion" aria-label="Question to edit"></select><div id="scanImageChoices" class="scan-image-choices" aria-label="Student answer choices"></div></div><div class="scan-image-edit-row"><span id="scanImageEditStatus" role="status" aria-live="polite"></span><label for="scanImageZoom">Zoom</label><input id="scanImageZoom" type="range" min="100" max="250" step="25" value="100" aria-label="Zoom scanned paper"></div></div>
-              <p id="scanDebugLegend" class="scan-debug-legend hidden"><span style="color:#166534">Green: selected / confirmed</span> · <span style="color:#b45309">Orange: review</span> · <span style="color:#b91c1c">Red: multiple</span> · <span style="color:#1d4ed8">Blue: detected location</span>. Percentages show measured ink coverage, not accuracy.</p>
-              <div class="scan-debug-scroll"><canvas id="scanPhotoPreview" aria-label="Captured or uploaded answer-sheet picture"></canvas></div>
+              <div id="scanImageEditTools" class="scan-image-zoom hidden"><label for="scanImageZoom">Zoom</label><input id="scanImageZoom" type="range" min="100" max="250" step="25" value="100" aria-label="Zoom scanned paper"></div>
+              <div class="scan-debug-scroll"><canvas id="scanPhotoPreview" aria-label="Captured or uploaded answer-sheet picture. Tap a bubble to correct an answer."></canvas></div>
+              <details class="scan-image-extras">
+                <summary>Image tools</summary>
+                <div class="scan-photo-heading"><strong id="scanPhotoTitle">Photo received</strong><span id="scanPhotoMeta"></span></div>
+                <div class="scan-debug-tools">
+                  <label for="scanViewMode">Scan image view</label>
+                  <select id="scanViewMode"><option value="original">Original photo</option><option value="enhanced">Enhanced photo</option><option value="corrected" disabled>Straightened sheet</option><option value="normalized" disabled>Normalized sheet</option><option value="diagnostic" disabled>Bubble detection</option></select>
+                  <button id="scanDebugDownload" class="btn btn-soft btn-compact" type="button">Download image</button>
+                  <button id="scanDebugRetry" class="btn btn-soft btn-compact" type="button">Retry photo</button>
+                </div>
+              </details>
             </div>
             <div id="scanIssuePanel" class="scan-issue-panel hidden" role="alert">
               <strong id="scanIssueTitle">Could not read this answer sheet</strong>
@@ -229,7 +231,7 @@
   <script src="js/roster-import.js?v=4"></script>
   <script src="js/item-analysis.js?v=1"></script>
   <script src="js/designer.js?v=production-20261203-written-groups-v2"></script>
-  <script src="js/app.js?v=production-20261207-interactive-bubbles"></script>
+  <script src="js/app.js?v=production-20261208-quick-manual-grading"></script>
   <script src="js/ui-extras.js?v=2"></script>
   <script src="js/pwa.js?v=1"></script>
 </body>
