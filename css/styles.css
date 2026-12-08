@@ -854,3 +854,18 @@ body.gd-camera-fullview-active{overflow:hidden!important;overscroll-behavior:non
 #scanImageEditStatus{flex:1 1 160px}#scanImageZoom{width:100px;flex:0 1 100px}
 .scan-photo-area.debug-view #scanPhotoPreview.editable-bubbles{cursor:crosshair;width:calc(100% * var(--scan-zoom,1));max-width:none;touch-action:pan-x pan-y pinch-zoom;border-radius:0}
 @media(max-width:760px){.scan-photo-area.debug-view #scanPhotoPreview.editable-bubbles{width:max(calc(100% * var(--scan-zoom,1)),calc(560px * var(--scan-zoom,1)))}}
+
+/* Compact bubble editing: only the zoom control above the actual paper. */
+.scan-image-zoom{display:flex;align-items:center;gap:12px;padding:4px 2px 10px}
+.scan-image-zoom label{font-size:13px;font-weight:700;color:#334155}
+.scan-image-zoom #scanImageZoom{flex:1;min-width:0;width:auto;max-width:none}
+.scan-image-extras{margin-top:8px;color:#64748b;font-size:12px}
+.scan-image-extras summary{cursor:pointer;padding:5px 0}
+.scan-image-extras[open] summary{margin-bottom:8px}
+.scan-photo-area.bubble-only{padding:8px}
+.gd-score-circles{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.gd-score-circle{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:0 0 44px;border:1.5px solid #94a3b8;border-radius:50%;background:#fff;color:#334155;font:700 15px inherit;font-size:15px;font-weight:700;cursor:pointer;touch-action:manipulation}
+.gd-score-circle.selected{background:#167a45;border-color:#167a45;color:#fff}
+.gd-score-circle:focus-visible{outline:2px solid #2563eb;outline-offset:3px}
+/* Existing identification buttons now have circular one-tap grading targets. */
+.gd-id-buttons button[data-grade]{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;min-height:44px}
