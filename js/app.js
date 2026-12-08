@@ -286,8 +286,29 @@
     rows.sort((a,b)=>Number(saved?a.question_number:a.question)-Number(saved?b.question_number:b.question));
     rows.forEach((a,i)=>{if(saved){a.is_correct=i<score;a.status='ok';a.student_answer=score+'/'+max;a.correct_answer='Manual score';}else{a.isCorrect=i<score;a.state='ok';a.answer=score+'/'+max;a.key='Manual score';a.manualGrade=true;}});
   }
-  function groupScoreControls(exam,answers,saved=false){return groupsOf(exam).map(g=>{const max=g.end-g.start+1,rows=answers.filter(a=>Number(saved?a.question_number:a.question)>=g.start&&Number(saved?a.question_number:a.question)<=g.end),done=rows.length===max&&rows.every(a=>(saved?a.status:a.state)==='ok'),score=rows.filter(a=>saved?a.is_correct:a.isCorrect).length;
-    return `<div class="gd-id-card" data-answer-chip="${g.start}"><div class="gd-id-head"><strong>${groupName(g)} · Items ${groupRange(g)}</strong><span>${max} point${max===1?'':'s'}</span></div><label>Score awarded<select data-${saved?'saved-group-score':'group-score'}="${g.start}"><option value="" disabled ${done?'':'selected'}>Select score</option>${Array.from({length:max+1},(_,i)=>`<option value="${i}" ${done&&i===score?'selected':''}>${i} / ${max}</option>`).join('')}</select></label><small>Check the student's written work using your own scoring criteria.</small></div>`;}).join('');}
+  function groupScoreControls(exam,answers,saved=false){
+    return groupsOf(exam).map(g=>{
+      const max=g.end-g.start+1,rows=answers.filter(a=>Number(saved?a.question_number:a.question)>=g.start&&Number(saved?a.question_number:a.question)<=g.end),done=rows.length===max&&rows.every(a=>(saved?a.status:a.state)==='ok'),score=rows.filter(a=>saved?a.is_correct:a.isCorrect).length;
+      const buttons=Array.from({length:max+1},(_,i)=>`<button type="button" class="gd-score-circle${done&&i===score?' selected':''}" data-${saved?'saved-group-score':'group-score'}="${g.start}" data-points="${i}" aria-label="Award ${i} of ${max} points" aria-pressed="${done&&i===score}">${i}</button>`).join('');
+      return `<div class="gd-id-card" data-answer-chip="${g.start}"><div class="gd-id-head"><strong>${groupName(g)} · Items ${groupRange(g)}</strong><span data-group-score-label role="status">${done?score+'/'+max+' points':max+' point'+(max===1?'':'s')}</span></div><div class="gd-score-circles" role="group" aria-label="Score for items ${groupRange(g)}">${buttons}</div></div>`;
+    }).join('');
+  }
+  function bindGroupScoreCircles(exam,answers,saved,recalculate){
+    const attr=saved?'savedGroupScore':'groupScore';
+    const selector=saved?'[data-saved-group-score]':'[data-group-score]';
+    $$(selector).forEach(btn=>btn.onclick=()=>{
+      const g=groupsOf(exam).find(x=>x.start===Number(btn.dataset[attr]));
+      const score=Number(btn.dataset.points);if(!g)return;
+      awardGroup(answers,g,score,saved);
+      const card=btn.closest('.gd-id-card');
+      card.querySelectorAll(selector).forEach(b=>{
+        const selected=Number(b.dataset.points)===score;
+        b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));
+      });
+      card.querySelector('[data-group-score-label]').textContent=score+'/'+(g.end-g.start+1)+' points';
+      recalculate();
+    });
+  }
   function physicalExam(exam){return exam.printed_exam?{...exam,manual_groups:[],...exam.printed_exam,sheet_layout:exam.sheet_layout}:exam;}
   function itemType(exam,n){return (exam.id_items||[]).map(Number).includes(n)?'id':(exam.tf_items||[]).map(Number).includes(n)?'tf':'mc';}
   function samePrintedItem(printed,exam,n){return !groupAt(printed,n)&&!groupAt(exam,n)&&n<=Number(printed.question_count)&&itemType(printed,n)===itemType(exam,n)&&JSON.stringify(window.GradeDockSheet.choicesFor(printed,n))===JSON.stringify(window.GradeDockSheet.choicesFor(exam,n));}
@@ -538,7 +559,7 @@
         $('#savedResultPct').textContent = `${pct}%`;
       };
 
-      $$('[data-saved-group-score]').forEach(el=>el.onchange=()=>{const g=groupsOf(exam).find(x=>x.start===Number(el.dataset.savedGroupScore));if(g&&el.value!==''){awardGroup(answers,g,Number(el.value),true);recalc();}});
+      bindGroupScoreCircles(exam,answers,true,recalc);
       const savedManualGrade=(number,correct)=>{
         const a=answers.find(x=>x.question_number===number);if(!a)return;
         a.is_correct=Boolean(correct);a.status='ok';
@@ -1125,26 +1146,9 @@
   }
 
   function updateImageEditTools(source,mode){
-    const rows=editableDiagnosticRows(source,state.scan);
-    const visible=mode==='diagnostic'&&rows.length>0;
-    const tools=$('#scanImageEditTools'),select=$('#scanImageQuestion'),choices=$('#scanImageChoices');
-    tools.classList.toggle('hidden',!visible);
+    const visible=mode==='diagnostic'&&Boolean(source?.diagnostics);
+    $('#scanImageEditTools').classList.toggle('hidden',!visible);
     $('#scanPhotoPreview').classList.toggle('editable-bubbles',visible);
-    if(!visible)return;
-    if(!rows.some(r=>r.question===source.selectedQuestion)){
-      source.selectedQuestion=rows.find(r=>state.scan.answers.find(a=>a.question===r.question)?.state!=='ok')?.question||rows[0].question;
-    }
-    const value=String(source.selectedQuestion);
-    const options=rows.map(r=>'<option value="'+r.question+'">Item '+r.question+'</option>').join('');
-    if(select.dataset.items!==options){select.innerHTML=options;select.dataset.items=options;}
-    select.value=value;
-    const row=state.scan.answers.find(a=>a.question===source.selectedQuestion);
-    const labels=window.GradeDockSheet.choicesFor(state.scan.exam,row.question);
-    choices.innerHTML=[...labels,''].map(c=>{
-      const selected=row.answer===c&&row.state==='ok';
-      return '<button type="button" class="btn btn-soft scan-image-choice'+(selected?' selected':'')+'" data-image-choice="'+esc(c)+'" aria-pressed="'+selected+'">'+(c||'Blank')+'</button>';
-    }).join('');
-    $('#scanImageEditStatus').textContent='Item '+row.question+' · '+(row.answer||'Blank')+(row.state==='ok'?' — confirmed':' — needs review')+' · Score '+state.scan.correct+'/'+state.scan.total;
   }
 
   function diagnosticCanvas(source){
@@ -1202,7 +1206,7 @@
     select.value=mode;
     const labels={original:'Original camera photo',enhanced:'Enhanced source',corrected:'Straightened color sheet',normalized:'Shadow-normalized sheet',diagnostic:'Detected bubble positions'};
     $('#scanPhotoMeta').textContent=selected.width+' × '+selected.height+' pixels · '+labels[mode]+(source.diagnostics?' · '+source.diagnostics.engine:'');
-    $('#scanDebugLegend').classList.toggle('hidden',mode!=='diagnostic');
+    $('#scanPhotoArea').classList.toggle('bubble-only',mode==='diagnostic');
     $('#scanPhotoArea').classList.toggle('debug-view',mode==='diagnostic'||mode==='corrected'||mode==='normalized');
     $('#scanDebugDownload').disabled=false;
     updateImageEditTools(source,mode);
@@ -1395,7 +1399,7 @@
     };
 
     const idRows = r.answers.filter(ordinaryId);
-    $$('[data-group-score]').forEach(el=>el.onchange=()=>{const g=groupsOf(r.exam).find(x=>x.start===Number(el.dataset.groupScore));if(g&&el.value!==''){awardGroup(r.answers,g,Number(el.value));recalcScan();}});
+    bindGroupScoreCircles(r.exam,r.answers,false,recalcScan);
     let onlyUnchecked = false;
     const updateIdReview = () => {
       if(!idRows.length) return;
@@ -2079,8 +2083,6 @@
       const hit=findImageBubble(rows,(event.clientX-rect.left)*image.width/rect.width,(event.clientY-rect.top)*image.height/rect.height,rect.width/image.width);
       if(hit)selectImageAnswer(hit.question,hit.choice);
     });
-    $('#scanImageQuestion').onchange=()=>{const source=state.lastScanSource;if(source){source.selectedQuestion=Number($('#scanImageQuestion').value);updateImageEditTools(source,source.viewMode);}};
-    $('#scanImageChoices').onclick=event=>{const button=event.target.closest('[data-image-choice]');if(button&&state.lastScanSource)selectImageAnswer(state.lastScanSource.selectedQuestion,button.dataset.imageChoice);};
     $('#scanImageZoom').oninput=event=>{const source=state.lastScanSource;if(source){source.zoom=Number(event.target.value);$('#scanPhotoPreview').style.setProperty('--scan-zoom',String(source.zoom/100));}};
     $('#scanDebugDownload').onclick=downloadScanView;
     $('#scanDebugRetry').onclick=()=>$('#retryPhotoBtn').click();
